@@ -5,8 +5,10 @@ import {
     useMemo,
     useState,
     useRef,
-    type FormEvent,
 } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -56,6 +58,7 @@ import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
 import { WorkspaceActions } from "@/components/workspace-actions";
 import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
+import { FormFieldError } from "@/components/form-field-error";
 
 import {
     DEFAULT_TEAM_DISPLAY_PROPERTIES,
@@ -70,6 +73,27 @@ const EMPTY_TEAMS: Team[] = [];
 const EMPTY_USERS: TeamUser[] = [];
 
 type FormMode = "create" | "edit" | null;
+
+type TeamFormValues = {
+    name: string;
+    description: string;
+    memberIds: string[];
+    leadUserId: string;
+};
+
+const EMPTY_TEAM_FORM: TeamFormValues = {
+    name: "",
+    description: "",
+    memberIds: [],
+    leadUserId: "",
+};
+
+const teamFormSchema: z.ZodType<TeamFormValues, TeamFormValues> = z.object({
+    name: z.string().trim().min(1, "Team name is required.").max(100, "Team name cannot exceed 100 characters."),
+    description: z.string().max(2000, "Description cannot exceed 2000 characters."),
+    memberIds: z.array(z.string()),
+    leadUserId: z.string(),
+});
 
 function formatDate(value: string): string {
     const date = new Date(value);
@@ -182,10 +206,21 @@ export default function TeamsPage() {
 
     const [formMode, setFormMode] = useState<FormMode>(null);
     const [editingTeam, setEditingTeam] = useState<Team | null>(null);
-    const [teamName, setTeamName] = useState("");
-    const [teamDescription, setTeamDescription] = useState("");
-    const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
-    const [leadUserId, setLeadUserId] = useState("");
+    const {
+        register,
+        control,
+        setValue,
+        reset,
+        handleSubmit: handleTeamSubmit,
+        formState: { errors: teamFormErrors },
+    } = useForm<TeamFormValues>({
+        resolver: zodResolver(teamFormSchema),
+        defaultValues: EMPTY_TEAM_FORM,
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
+    const teamForm = useWatch({ control }) ?? EMPTY_TEAM_FORM;
+    const selectedMemberIds = teamForm.memberIds;
 
     const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
     const [newMemberId, setNewMemberId] = useState("");
@@ -455,46 +490,37 @@ export default function TeamsPage() {
     function closeTeamForm() {
         setFormMode(null);
         setEditingTeam(null);
-        setTeamName("");
-        setTeamDescription("");
-        setSelectedMemberIds([]);
-        setLeadUserId("");
+        reset(EMPTY_TEAM_FORM);
     }
 
     function openCreateForm() {
         setEditingTeam(null);
-        setTeamName("");
-        setTeamDescription("");
-        setSelectedMemberIds([]);
-        setLeadUserId("");
+        reset(EMPTY_TEAM_FORM);
         setFormMode("create");
     }
 
     function openEditForm(team: Team) {
         setEditingTeam(team);
-        setTeamName(team.name);
-        setTeamDescription(team.description ?? "");
-        setSelectedMemberIds([]);
-        setLeadUserId(team.lead?.id ?? "");
+        reset({
+            ...EMPTY_TEAM_FORM,
+            name: team.name,
+            description: team.description ?? "",
+            leadUserId: team.lead?.id ?? "",
+        });
         setFormMode("edit");
     }
 
-    function handleSaveTeam(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        const name = teamName.trim();
-        const description = teamDescription.trim() || null;
-
-        if (!name) return;
+    const handleSaveTeam = handleTeamSubmit((values) => {
+        const name = values.name.trim();
+        const description = values.description.trim() || null;
 
         if (formMode === "create") {
             const input: CreateTeamInput = {
                 name,
                 description,
-                lead_user_id: leadUserId || null,
-                member_ids: selectedMemberIds,
+                lead_user_id: values.leadUserId || null,
+                member_ids: values.memberIds,
             };
-
             createMutation.mutate(input);
         } else if (formMode === "edit" && editingTeam) {
             updateMutation.mutate({
@@ -502,7 +528,7 @@ export default function TeamsPage() {
                 data: { name, description },
             });
         }
-    }
+    });
 
     function handleArchive(team: Team) {
         setConfirmation({ type: "archive", team });
@@ -793,13 +819,14 @@ export default function TeamsPage() {
                                     </label>
                                     <input
                                         id="team-name"
-                                        value={teamName}
-                                        onChange={(event) => setTeamName(event.target.value)}
-                                        required
+                                        {...register("name")}
+                                        aria-invalid={Boolean(teamFormErrors.name)}
+                                        aria-describedby={teamFormErrors.name ? "team-name-error" : undefined}
                                         maxLength={100}
                                         placeholder="e.g. Backend Engineering"
                                         className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-slate-600 focus:ring-3 focus:ring-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-slate-900"
                                     />
+                                    <FormFieldError id="team-name-error" message={teamFormErrors.name?.message} />
                                 </div>
 
                                 <div>
@@ -808,13 +835,15 @@ export default function TeamsPage() {
                                     </label>
                                     <textarea
                                         id="team-description"
-                                        value={teamDescription}
-                                        onChange={(event) => setTeamDescription(event.target.value)}
+                                        {...register("description")}
+                                        aria-invalid={Boolean(teamFormErrors.description)}
+                                        aria-describedby={teamFormErrors.description ? "team-description-error" : undefined}
                                         maxLength={2000}
                                         rows={3}
                                         placeholder="Describe the team's responsibilities..."
                                         className="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-slate-600 focus:ring-3 focus:ring-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-slate-900"
                                     />
+                                    <FormFieldError id="team-description-error" message={teamFormErrors.description?.message} />
                                 </div>
 
                                 {formMode === "create" && (
@@ -844,11 +873,10 @@ export default function TeamsPage() {
                                                                     checked={checked}
                                                                     onChange={(event) => {
                                                                         const isChecked = event.target.checked;
-                                                                        setSelectedMemberIds((current) =>
-                                                                            isChecked
-                                                                                ? [...current, employee.id]
-                                                                                : current.filter((id) => id !== employee.id),
-                                                                        );
+                                                                        const next = isChecked
+                                                                            ? [...selectedMemberIds, employee.id]
+                                                                            : selectedMemberIds.filter((id) => id !== employee.id);
+                                                                        setValue("memberIds", next, { shouldDirty: true, shouldValidate: true });
                                                                     }}
                                                                     className="size-4 accent-slate-900"
                                                                 />
@@ -877,8 +905,7 @@ export default function TeamsPage() {
                                             </label>
                                             <select
                                                 id="team-lead"
-                                                value={leadUserId}
-                                                onChange={(event) => setLeadUserId(event.target.value)}
+                                                {...register("leadUserId")}
                                                 className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                                             >
                                                 <option value="">No team lead</option>
@@ -915,7 +942,7 @@ export default function TeamsPage() {
                                     <button
                                         type="submit"
                                         disabled={
-                                            !teamName.trim() ||
+                                            !teamForm.name.trim() ||
                                             createMutation.isPending ||
                                             updateMutation.isPending
                                         }

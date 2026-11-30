@@ -1,7 +1,10 @@
 
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,6 +20,22 @@ import {
 } from "lucide-react";
 
 import { acceptInvitation } from "@/features/users/api/users-api";
+import { FormFieldError } from "@/components/form-field-error";
+
+const acceptInvitationSchema = z.object({
+    password: z.string()
+        .min(1, "Please enter a password.")
+        .refine(
+            (value) => value.length >= 8 && /[A-Z]/.test(value) && /[0-9]/.test(value),
+            "Use at least 8 characters, one uppercase letter, and one number.",
+        ),
+    confirmPassword: z.string().min(1, "Please confirm your password."),
+}).refine((values) => values.password === values.confirmPassword, {
+    path: ["confirmPassword"],
+    message: "The passwords do not match.",
+});
+
+type AcceptInvitationValues = z.infer<typeof acceptInvitationSchema>;
 
 export default function AcceptInvitationPage() {
     const router = useRouter();
@@ -52,57 +71,28 @@ export default function AcceptInvitationPage() {
         return () => window.clearTimeout(timer);
     }, []);
 
-    const [password, setPassword] = useState("");
-    const [confirmPassword, setConfirmPassword] = useState("");
+    const {
+        register,
+        handleSubmit: handleInvitationSubmit,
+        formState: { errors: invitationErrors, isSubmitting },
+    } = useForm<AcceptInvitationValues>({
+        resolver: zodResolver(acceptInvitationSchema),
+        defaultValues: { password: "", confirmPassword: "" },
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
 
     const [showPassword, setShowPassword] = useState(false);
     const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-    const [isSubmitting, setIsSubmitting] = useState(false);
     const [error, setError] = useState("");
     const [isAccepted, setIsAccepted] = useState(false);
 
-    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
+    const handleSubmit = handleInvitationSubmit(async (values) => {
         setError("");
-
-        if (!token) {
-            setError("The invitation link is invalid or missing its token.");
-            return;
-        }
-
-        if (!password.trim()) {
-            setError("Please enter a password.");
-            return;
-        }
-
-        if (
-            password.length < 8 ||
-            !/[A-Z]/.test(password) ||
-            !/[0-9]/.test(password)
-        ) {
-            setError(
-                "Use at least 8 characters, one uppercase letter, and one number.",
-            );
-            return;
-        }
-
-        if (password !== confirmPassword) {
-            setError("The passwords do not match.");
-            return;
-        }
-
-        setIsSubmitting(true);
-
         try {
-            await acceptInvitation({
-                token,
-                password,
-            });
-
+            await acceptInvitation({ token, password: values.password });
             setIsAccepted(true);
-
             window.setTimeout(() => {
                 router.replace("/");
                 router.refresh();
@@ -113,10 +103,8 @@ export default function AcceptInvitationPage() {
                     ? submitError.message
                     : "Unable to accept the invitation. Please try again.",
             );
-        } finally {
-            setIsSubmitting(false);
         }
-    }
+    });
 
     return (
         <main className="flex min-h-screen items-center justify-center bg-[#f7f8fc] px-4 py-6 dark:bg-slate-950">
@@ -227,11 +215,9 @@ export default function AcceptInvitationPage() {
                                                         ? "text"
                                                         : "password"
                                                 }
-                                                value={password}
-                                                onChange={(event) =>
-                                                    setPassword(event.target.value)
-                                                }
-                                                required
+                                                {...register("password")}
+                                                aria-invalid={Boolean(invitationErrors.password)}
+                                                aria-describedby={invitationErrors.password ? "accept-password-error" : undefined}
                                                 autoComplete="new-password"
                                                 placeholder="Enter your password"
                                                 className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-11 text-sm outline-none transition placeholder:text-slate-400 focus:border-violet-500 focus:ring-3 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-violet-950"
@@ -256,6 +242,7 @@ export default function AcceptInvitationPage() {
                                                 )}
                                             </button>
                                         </div>
+                                        <FormFieldError id="accept-password-error" message={invitationErrors.password?.message} />
                                     </div>
 
                                     <div>
@@ -276,13 +263,9 @@ export default function AcceptInvitationPage() {
                                                         ? "text"
                                                         : "password"
                                                 }
-                                                value={confirmPassword}
-                                                onChange={(event) =>
-                                                    setConfirmPassword(
-                                                        event.target.value,
-                                                    )
-                                                }
-                                                required
+                                                {...register("confirmPassword")}
+                                                aria-invalid={Boolean(invitationErrors.confirmPassword)}
+                                                aria-describedby={invitationErrors.confirmPassword ? "accept-confirm-password-error" : undefined}
                                                 autoComplete="new-password"
                                                 placeholder="Re-enter your password"
                                                 className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-11 text-sm outline-none transition placeholder:text-slate-400 focus:border-violet-500 focus:ring-3 focus:ring-violet-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-violet-950"
@@ -309,6 +292,7 @@ export default function AcceptInvitationPage() {
                                                 )}
                                             </button>
                                         </div>
+                                        <FormFieldError id="accept-confirm-password-error" message={invitationErrors.confirmPassword?.message} />
                                     </div>
 
                                     {error && (
