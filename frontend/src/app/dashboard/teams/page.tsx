@@ -1235,7 +1235,7 @@ export default function TeamsPage() {
                         : "This person will lose membership in this team. Their previous membership history will be preserved."
                 }
                 confirmLabel={confirmation?.type === "archive" ? "Archive team" : "Remove member"}
-                icon={Archive}
+                icon={confirmation?.type === "archive" ? Archive : Users}
                 pending={archiveMutation.isPending || removeMemberMutation.isPending}
                 onConfirm={() => {
                     if (!confirmation) return;
