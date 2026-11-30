@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -120,6 +120,7 @@ export default function UsersPage() {
         useState<ManagementRoleFilter>("ALL");
     const [teamFilter, setTeamFilter] = useState("");
     const [isTeamFilterOpen, setIsTeamFilterOpen] = useState(false);
+    const teamFilterDropdownRef = useRef<HTMLDetailsElement | null>(null);
     const [sortBy, setSortBy] =
         useState<UserManagementSortField>("created_at");
     const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
@@ -127,6 +128,27 @@ export default function UsersPage() {
         useState(false);
     const [revokingId, setRevokingId] = useState<string | null>(null);
     const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+
+    useEffect(() => {
+        if (!isTeamFilterOpen) return;
+
+        const handleOutsidePointerDown = (event: PointerEvent) => {
+            const target = event.target;
+            if (
+                target instanceof Node &&
+                !teamFilterDropdownRef.current?.contains(target)
+            ) {
+                if (teamFilterDropdownRef.current) {
+                    teamFilterDropdownRef.current.open = false;
+                }
+            }
+        };
+
+        document.addEventListener("pointerdown", handleOutsidePointerDown);
+        return () => {
+            document.removeEventListener("pointerdown", handleOutsidePointerDown);
+        };
+    }, [isTeamFilterOpen]);
 
     useEffect(() => {
         let active = true;
@@ -379,6 +401,7 @@ export default function UsersPage() {
 
                                     <div className="flex flex-wrap items-center justify-end gap-2 sm:ml-auto">
                                         <details
+                                            ref={teamFilterDropdownRef}
                                             className="relative"
                                             onToggle={(event) => setIsTeamFilterOpen(event.currentTarget.open)}
                                         >
