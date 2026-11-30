@@ -200,11 +200,31 @@ export default function CreateTicketPage() {
     const [form, setForm] = useState<FormState>(INITIAL_FORM);
     const [formError, setFormError] = useState<string | null>(null);
     const [parentOptionsProjectId, setParentOptionsProjectId] = useState<string | null>(null);
+    const footerActionsRef = useRef<HTMLDivElement | null>(null);
+    const [footerActionsVisible, setFooterActionsVisible] = useState(false);
 
     const { collapsed, toggleCollapsed } = useWorkspaceSidebarState();
 
     const canCreateTicket =
         user?.role_code === "ADMIN" || user?.role_code === "PM";
+
+    useEffect(() => {
+        const footerActions = footerActionsRef.current;
+        if (!footerActions) return;
+
+        const observer = new IntersectionObserver(
+            ([entry]) => setFooterActionsVisible(entry.isIntersecting),
+            {
+                root: null,
+                // Keep the observer clear of the fixed action bar at the viewport bottom.
+                rootMargin: "0px 0px -88px 0px",
+                threshold: 0.01,
+            },
+        );
+
+        observer.observe(footerActions);
+        return () => observer.disconnect();
+    }, []);
 
     function updateField<K extends keyof FormState>(
         field: K,
@@ -528,7 +548,7 @@ export default function CreateTicketPage() {
                     </div>
                 </header>
 
-                <section className="flex-1 px-2 pb-3 pt-1 sm:px-3 sm:pb-3 sm:pt-1 lg:px-3 lg:pb-3 lg:pt-1">
+                <section className="flex-1 px-2 pb-28 pt-1 sm:px-3 sm:pb-28 sm:pt-1 lg:px-3 lg:pb-28 lg:pt-1">
                     <div className="w-full max-w-none">
                         <Link
                             href="/dashboard/tickets"
@@ -564,7 +584,11 @@ export default function CreateTicketPage() {
                             </div>
                         )}
 
-                        <form onSubmit={handleSubmit} className="mt-2 space-y-2">
+                        <form
+                            id="create-ticket-form"
+                            onSubmit={handleSubmit}
+                            className="mt-2 space-y-2"
+                        >
                             <FormSection
                                 title="Basic information"
                                 description="Select the project and provide the ticket details."
@@ -909,7 +933,10 @@ export default function CreateTicketPage() {
                                 </div>
                             )}
 
-                            <div className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row">
+                            <div
+                                ref={footerActionsRef}
+                                className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row"
+                            >
                                 <Link
                                     href="/dashboard/tickets"
                                     className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -943,6 +970,41 @@ export default function CreateTicketPage() {
                     </div>
                 </section>
             </div>
+
+            {!footerActionsVisible && (
+                <div
+                    className={`fixed bottom-0 right-0 z-30 flex items-center justify-end gap-3 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:px-6 ${collapsed ? "left-0 md:left-16" : "left-0 md:left-56"}`}
+                >
+                    <Link
+                        href="/dashboard/tickets"
+                        className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                        Cancel
+                    </Link>
+                    <button
+                        type="submit"
+                        form="create-ticket-form"
+                        disabled={
+                            createMutation.isPending ||
+                            projectsQuery.isLoading ||
+                            projects.length === 0
+                        }
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        {createMutation.isPending ? (
+                            <>
+                                <RefreshCw className="size-4 animate-spin" />
+                                Creating ticket...
+                            </>
+                        ) : (
+                            <>
+                                <Plus className="size-4" />
+                                Create ticket
+                            </>
+                        )}
+                    </button>
+                </div>
+            )}
         </main>
     );
 }
