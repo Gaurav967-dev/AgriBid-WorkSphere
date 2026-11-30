@@ -6,7 +6,7 @@ from uuid import UUID
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.models import Team, TeamMember, User
+from app.models import Project, Team, TeamMember, User, project_teams
 
 
 class TeamServiceError(Exception):
@@ -81,6 +81,38 @@ def _validate_member_users(
         )
 
     return users
+
+
+
+def get_team_project_counts(db: Session, team_ids: list[UUID]) -> dict[UUID, int]:
+    """Count distinct projects assigned to each team across legacy and multi-team links."""
+    unique_team_ids = set(team_ids)
+    if not unique_team_ids:
+        return {}
+
+    project_ids_by_team: dict[UUID, set[UUID]] = {
+        team_id: set() for team_id in unique_team_ids
+    }
+
+    # Preserve legacy single-team assignments and include the multi-team association rows.
+    primary_assignments = db.execute(
+        select(Project.id, Project.team_id).where(Project.team_id.in_(unique_team_ids))
+    ).all()
+    for project_id, team_id in primary_assignments:
+        project_ids_by_team[team_id].add(project_id)
+
+    multi_team_assignments = db.execute(
+        select(project_teams.c.project_id, project_teams.c.team_id).where(
+            project_teams.c.team_id.in_(unique_team_ids)
+        )
+    ).all()
+    for project_id, team_id in multi_team_assignments:
+        project_ids_by_team[team_id].add(project_id)
+
+    return {
+        team_id: len(project_ids)
+        for team_id, project_ids in project_ids_by_team.items()
+    }
 
 
 def _active_member_count(team: Team) -> int:

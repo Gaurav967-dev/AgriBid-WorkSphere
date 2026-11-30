@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -119,6 +119,8 @@ export default function UsersPage() {
     const [roleFilter, setRoleFilter] =
         useState<ManagementRoleFilter>("ALL");
     const [teamFilter, setTeamFilter] = useState("");
+    const [isTeamFilterOpen, setIsTeamFilterOpen] = useState(false);
+    const teamFilterDropdownRef = useRef<HTMLDetailsElement | null>(null);
     const [sortBy, setSortBy] =
         useState<UserManagementSortField>("created_at");
     const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
@@ -126,6 +128,27 @@ export default function UsersPage() {
         useState(false);
     const [revokingId, setRevokingId] = useState<string | null>(null);
     const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
+
+    useEffect(() => {
+        if (!isTeamFilterOpen) return;
+
+        const handleOutsidePointerDown = (event: PointerEvent) => {
+            const target = event.target;
+            if (
+                target instanceof Node &&
+                !teamFilterDropdownRef.current?.contains(target)
+            ) {
+                if (teamFilterDropdownRef.current) {
+                    teamFilterDropdownRef.current.open = false;
+                }
+            }
+        };
+
+        document.addEventListener("pointerdown", handleOutsidePointerDown);
+        return () => {
+            document.removeEventListener("pointerdown", handleOutsidePointerDown);
+        };
+    }, [isTeamFilterOpen]);
 
     useEffect(() => {
         let active = true;
@@ -179,7 +202,7 @@ export default function UsersPage() {
     const teamsQuery = useQuery({
         queryKey: ["teams", "users-filter-options"],
         queryFn: () => getTeams(1, 100, "", "ACTIVE"),
-        enabled: !isCheckingAuth && isAdmin,
+        enabled: !isCheckingAuth && isAdmin && isTeamFilterOpen,
         staleTime: 60_000,
     });
 
@@ -222,7 +245,6 @@ export default function UsersPage() {
             // Return to sign-in even when the server session has expired.
         } finally {
             router.replace("/");
-            router.refresh();
         }
     }
 
@@ -378,7 +400,11 @@ export default function UsersPage() {
                                     </div>
 
                                     <div className="flex flex-wrap items-center justify-end gap-2 sm:ml-auto">
-                                        <details className="relative">
+                                        <details
+                                            ref={teamFilterDropdownRef}
+                                            className="relative"
+                                            onToggle={(event) => setIsTeamFilterOpen(event.currentTarget.open)}
+                                        >
                                             <summary
                                                 aria-label="Open user filters"
                                                 className="inline-flex h-9 cursor-pointer list-none items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 [&::-webkit-details-marker]:hidden"

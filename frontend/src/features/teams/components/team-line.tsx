@@ -1,6 +1,6 @@
 "use client";
 
-import { Box, Check, Info, Play, Users } from "lucide-react";
+import { Box, Check, Eye, Play, Users } from "lucide-react";
 
 import type { Team } from "@/features/teams/api/teams-api";
 import type { TeamDisplayProperties } from "./teams-ui-types";
@@ -59,7 +59,7 @@ export default function TeamLine({
                     title={`View ${team.name} details`}
                     className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-violet-50 hover:text-violet-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 dark:hover:bg-violet-950/50 dark:hover:text-violet-300"
                 >
-                    <Info className="size-4" />
+                    <Eye className="size-4" />
                 </button>
             </div>
 
@@ -116,9 +116,9 @@ export default function TeamLine({
 
             {/* Projects */}
             {displayProperties.projects && (
-                <div className="hidden w-[15%] min-w-[100px] shrink-0 items-center gap-1.5 text-xs text-slate-400 sm:flex">
-                    <Box className="size-3.5" />
-                    —
+                <div className="hidden w-[15%] min-w-[100px] shrink-0 items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300 sm:flex">
+                    <Box className="size-3.5 text-slate-400" />
+                    <span className="tabular-nums">{team.project_count}</span>
                 </div>
             )}
 

@@ -106,76 +106,65 @@ def sign_in(
 
 @router.get("/verify-token", response_model=TokenVerificationResponse)
 def verify_token(
-    user: User = Depends(get_current_user),
-) -> TokenVerificationResponse:
-    """Validate the access token and return the authenticated employee."""
-    return TokenVerificationResponse(
-        valid=True,
-        user=public_user(user),
-    )
-
-
-@router.get("/id-token/verify", response_model=TokenVerificationResponse)
-def verify_id_token(
+    request: Request,
     response: Response,
     id_token: str | None = Cookie(default=None),
-    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ) -> TokenVerificationResponse:
-    """Validate the ID token once after sign-in; never use it for API authorization."""
-    if not id_token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ID token missing or invalid.",
-        )
+    """Verify the access token and, when present, the one-time ID token."""
+    if id_token:
+        try:
+            identity_payload = decode_signed_token(id_token, "id")
+        except jwt.ExpiredSignatureError:
+            # The ID token is a short-lived sign-in assertion, not a session token.
+            # Its expiry must not invalidate an otherwise valid access session.
+            identity_payload = None
+        except (jwt.PyJWTError, ValueError, TypeError, KeyError):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="ID token missing or invalid.",
+            ) from None
 
-    try:
-        payload = decode_signed_token(id_token, "id")
-        user_id = UUID(payload["sub"])
-        session_id = UUID(payload["sid"])
-    except (jwt.PyJWTError, ValueError, TypeError, KeyError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ID token missing or invalid.",
-        ) from None
+        if identity_payload is not None:
+            try:
+                access_token = request.cookies.get("access_token")
+                access_payload = (
+                    decode_signed_token(access_token, "access")
+                    if access_token
+                    else None
+                )
+            except (jwt.PyJWTError, ValueError, TypeError, KeyError):
+                access_payload = None
 
-    now = datetime.now(UTC)
-    auth_session = db.scalar(
-        select(AuthSession).where(
-            AuthSession.id == session_id,
-            AuthSession.user_id == user_id,
-            AuthSession.revoked_at.is_(None),
-            AuthSession.expires_at > now,
-        )
-    )
-    if auth_session is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ID token missing or invalid.",
-        )
+            # Bind the identity assertion to the same signed-in user and session.
+            if (
+                identity_payload.get("sub") != str(user.id)
+                or access_payload is None
+                or identity_payload.get("sid") != access_payload.get("sid")
+                or access_payload.get("sub") != str(user.id)
+            ):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="ID token does not match the authenticated session.",
+                )
 
-    user = db.scalar(
-        select(User)
-        .options(joinedload(User.role))
-        .where(User.id == user_id, User.is_active.is_(True))
-    )
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="ID token missing or invalid.",
-        )
-
-    # The ID token is a one-time sign-in identity assertion, not a session token.
+    # Consume the current ID cookie and remove broad-path cookies issued by older versions.
     settings = get_settings()
     cookie_options = {
         "secure": settings.cookie_secure,
         "httponly": True,
         "samesite": "lax",
     }
-    response.delete_cookie(
-        "id_token",
-        path="/api/v1/auth/id-token/verify",
-        **cookie_options,
-    )
+    for cookie_path in (
+        "/api/v1/auth/verify-token",
+        "/api/v1/auth/id-token/verify",
+        "/api/v1/auth/id-token",
+        "/api/v1/auth",
+    ):
+        response.delete_cookie("id_token", path=cookie_path, **cookie_options)
+    response.delete_cookie("refresh_token", path="/api/v1/auth", **cookie_options)
+
+    # get_current_user independently validates the access token and active session.
     return TokenVerificationResponse(valid=True, user=public_user(user))
 
 
@@ -290,33 +279,24 @@ def refresh_token_endpoint(
 
 
 @router.post("/logout")
-@router.post("/refresh-token/logout")
 def logout(
     response: Response,
-    refresh_token: str | None = Cookie(default=None),
     access_token: str | None = Cookie(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
-    """Revoke the current session and clear current plus legacy auth cookies.
-
-    The scoped route /refresh-token/logout shares the refresh-token cookie path,
-    allowing logout to revoke the session even when the access token has expired.
-    The legacy /logout alias remains usable with a valid access-token cookie.
-    """
+    """Revoke the current session using its signed access token and clear cookies."""
     now = datetime.now(UTC)
-    auth_session: AuthSession | None = None
 
     try:
-        if refresh_token:
-            auth_session = db.scalar(
-                select(AuthSession)
-                .where(AuthSession.token_hash == hash_refresh_token(refresh_token))
-                .with_for_update()
-            )
-
-        if auth_session is None and access_token:
+        if access_token:
             try:
-                payload = decode_signed_token(access_token, "access")
+                # Expiry is ignored only to identify/revoke the signed session.
+                # All cryptographic claims other than exp remain validated.
+                payload = decode_signed_token(
+                    access_token,
+                    "access",
+                    allow_expired=True,
+                )
                 user_id = UUID(payload["sub"])
                 session_id = UUID(payload["sid"])
             except (jwt.PyJWTError, ValueError, TypeError, KeyError):
@@ -333,9 +313,8 @@ def logout(
                     )
                     .with_for_update()
                 )
-
-        if auth_session is not None and auth_session.revoked_at is None:
-            auth_session.revoked_at = now
+                if auth_session is not None:
+                    auth_session.revoked_at = now
 
         db.commit()
     except SQLAlchemyError:

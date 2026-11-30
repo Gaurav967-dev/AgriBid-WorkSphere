@@ -24,6 +24,7 @@ export type Team = {
     status: TeamStatus;
     lead: TeamUser | null;
     member_count: number;
+    project_count: number;
     created_at: string;
     updated_at: string;
     archived_at: string | null;

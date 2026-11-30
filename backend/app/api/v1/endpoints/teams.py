@@ -30,6 +30,7 @@ from app.services.team_service import (
     archive_team,
     create_team,
     get_team,
+    get_team_project_counts,
     list_teams,
     remove_team_member,
     set_team_lead,
@@ -55,6 +56,7 @@ def _user_summary(user: User | None) -> TeamUserSummaryResponse | None:
 def _team_summary(
     team: Team,
     current_user_id: UUID,
+    project_count: int = 0,
 ) -> TeamSummaryResponse:
     active_members = [
         membership
@@ -69,6 +71,7 @@ def _team_summary(
         status=team.status,
         lead=_user_summary(team.lead),
         member_count=len(active_members),
+        project_count=project_count,
         is_joined=any(membership.user_id == current_user_id for membership in active_members),
         members_preview=[
             TeamUserSummaryResponse(
@@ -89,6 +92,7 @@ def _team_summary(
 def _team_details(
     team: Team,
     current_user_id: UUID,
+    project_count: int = 0,
 ) -> TeamDetailsResponse:
     members = [
         TeamMemberResponse(
@@ -109,7 +113,7 @@ def _team_details(
 
     members.sort(key=lambda member: member.user.full_name.casefold())
 
-    summary = _team_summary(team, current_user_id)
+    summary = _team_summary(team, current_user_id, project_count)
 
     return TeamDetailsResponse(
         **summary.model_dump(),
@@ -155,9 +159,13 @@ def get_teams(
             search=search,
             status_filter=status_filter,
         )
+        project_counts = get_team_project_counts(db, [team.id for team in teams])
 
         return TeamListResponse(
-            items=[_team_summary(team, admin.id) for team in teams],
+            items=[
+                _team_summary(team, admin.id, project_counts.get(team.id, 0))
+                for team in teams
+            ],
             total=total,
             page=page,
             page_size=page_size,
@@ -193,7 +201,11 @@ def create_new_team(
         )
 
         db.commit()
-        return _team_details(get_team(db, team.id), admin.id)
+        return _team_details(
+            get_team(db, team.id),
+            admin.id,
+            get_team_project_counts(db, [team.id]).get(team.id, 0),
+        )
 
     except TeamServiceError as error:
         db.rollback()
@@ -223,7 +235,11 @@ def get_team_details(
 ) -> TeamDetailsResponse:
     """Return team details and active members."""
     try:
-        return _team_details(get_team(db, team_id), admin.id)
+        return _team_details(
+            get_team(db, team_id),
+            admin.id,
+            get_team_project_counts(db, [team_id]).get(team_id, 0),
+        )
 
     except TeamServiceError as error:
         _raise_service_error(error)
@@ -261,7 +277,11 @@ def update_existing_team(
         )
 
         db.commit()
-        return _team_details(get_team(db, team.id), admin.id)
+        return _team_details(
+            get_team(db, team.id),
+            admin.id,
+            get_team_project_counts(db, [team.id]).get(team.id, 0),
+        )
 
     except TeamServiceError as error:
         db.rollback()
@@ -300,7 +320,11 @@ def add_member(
         )
 
         db.commit()
-        return _team_details(get_team(db, team.id), admin.id)
+        return _team_details(
+            get_team(db, team.id),
+            admin.id,
+            get_team_project_counts(db, [team.id]).get(team.id, 0),
+        )
 
     except TeamServiceError as error:
         db.rollback()
@@ -378,7 +402,11 @@ def update_team_lead(
         )
 
         db.commit()
-        return _team_details(get_team(db, team.id), admin.id)
+        return _team_details(
+            get_team(db, team.id),
+            admin.id,
+            get_team_project_counts(db, [team.id]).get(team.id, 0),
+        )
 
     except TeamServiceError as error:
         db.rollback()
@@ -404,7 +432,11 @@ def archive_existing_team(
         team = archive_team(db, team_id=team_id)
 
         db.commit()
-        return _team_details(get_team(db, team.id), admin.id)
+        return _team_details(
+            get_team(db, team.id),
+            admin.id,
+            get_team_project_counts(db, [team.id]).get(team.id, 0),
+        )
 
     except TeamServiceError as error:
         db.rollback()
