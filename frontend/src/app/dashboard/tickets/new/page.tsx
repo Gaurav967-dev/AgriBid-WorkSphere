@@ -1,7 +1,10 @@
 
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import Link from "next/link";
 import { useTodayDate } from "@/lib/use-today-date";
 import { useRouter } from "next/navigation";
@@ -45,6 +48,7 @@ import {
 import { WorkspaceActions } from "@/components/workspace-actions";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
+import { FormFieldError } from "@/components/form-field-error";
 
 type FormState = {
     project_id: string;
@@ -79,6 +83,34 @@ const INITIAL_FORM: FormState = {
     labels: "",
     parent_ticket_id: "",
 };
+
+const createTicketSchema: z.ZodType<FormState> = z.object({
+    project_id: z.string().min(1, "Select a project."),
+    title: z.string().trim().min(1, "Ticket title is required.").max(255, "Ticket title cannot exceed 255 characters."),
+    description: z.string().max(10000, "Description cannot exceed 10000 characters."),
+    type: z.enum(["EPIC", "STORY", "TASK", "SUBTASK", "BUG", "IMPROVEMENT", "TECHNICAL_DEBT"]),
+    priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]),
+    status: z.custom<TicketStatus>((value) => typeof value === "string"),
+    assignee_ids: z.array(z.string()),
+    reviewer_ids: z.array(z.string()),
+    tester_ids: z.array(z.string()),
+    start_date: z.string(),
+    due_date: z.string(),
+    estimated_effort: z.string().refine(
+        (value) => !value.trim() || (/^\\d{1,8}(\\.\\d{1,2})?$/.test(value.trim()) && Number.isFinite(Number(value)) && Number(value) >= 0),
+        "Estimated effort must be a non-negative number with at most two decimal places.",
+    ),
+    labels: z.string().superRefine((value, context) => {
+        const labels = value.split(/[,\\n]/).map((label) => label.trim()).filter(Boolean);
+        if (labels.length > 20) context.addIssue({ code: "custom", message: "You can add a maximum of 20 labels." });
+        if (labels.some((label) => label.length > 40)) context.addIssue({ code: "custom", message: "Each label cannot exceed 40 characters." });
+    }),
+    parent_ticket_id: z.string(),
+}).superRefine((values, context) => {
+    if (values.start_date && values.due_date && values.due_date < values.start_date) {
+        context.addIssue({ code: "custom", path: ["due_date"], message: "Due date cannot be earlier than start date." });
+    }
+});
 
 const INPUT_CLASS =
     "mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-400 focus:ring-2 focus:ring-slate-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:focus:ring-slate-900 dark:disabled:bg-slate-900";
@@ -197,8 +229,17 @@ export default function CreateTicketPage() {
     const [isSigningOut, setIsSigningOut] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-    const [form, setForm] = useState<FormState>(INITIAL_FORM);
-    const [formError, setFormError] = useState<string | null>(null);
+    const {
+        control, setValue, clearErrors,
+        handleSubmit: handleFormSubmit,
+        formState: { errors },
+    } = useForm<FormState>({
+        resolver: zodResolver(createTicketSchema),
+        defaultValues: INITIAL_FORM,
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
+    const form = (useWatch({ control }) ?? INITIAL_FORM) as FormState;
     const [parentOptionsProjectId, setParentOptionsProjectId] = useState<string | null>(null);
     const footerActionsRef = useRef<HTMLDivElement | null>(null);
     const [footerActionsVisible, setFooterActionsVisible] = useState(false);
@@ -230,12 +271,8 @@ export default function CreateTicketPage() {
         field: K,
         value: FormState[K],
     ) {
-        setForm((current) => ({
-            ...current,
-            [field]: value,
-        }));
-
-        setFormError(null);
+        setValue(field, value, { shouldDirty: true, shouldValidate: true });
+        clearErrors(field);
     }
 
     // Verify the session before loading project data.
@@ -255,13 +292,8 @@ export default function CreateTicketPage() {
                     "REOPENED", "CANCELLED",
                 ];
 
-                setForm((current) => ({
-                    ...current,
-                    project_id: requestedProjectId || current.project_id,
-                    status: requestedStatus && allowedStatuses.includes(requestedStatus)
-                        ? requestedStatus
-                        : "BACKLOG",
-                }));
+                setValue("project_id", requestedProjectId || INITIAL_FORM.project_id, { shouldDirty: false });
+                setValue("status", requestedStatus && allowedStatuses.includes(requestedStatus) ? requestedStatus : "BACKLOG", { shouldDirty: false });
                 setUser(verifiedUser);
                 setIsCheckingAuth(false);
             })
@@ -372,99 +404,37 @@ export default function CreateTicketPage() {
 
     function handleProjectChange(projectId: string) {
         setParentOptionsProjectId(null);
-        setForm((current) => ({
-            ...current,
-            project_id: projectId,
-            assignee_ids: [],
-            reviewer_ids: [],
-            tester_ids: [],
-            parent_ticket_id: "",
-        }));
-
-        setFormError(null);
+        setValue("project_id", projectId, { shouldDirty: true, shouldValidate: true });
+        setValue("assignee_ids", [], { shouldDirty: true });
+        setValue("reviewer_ids", [], { shouldDirty: true });
+        setValue("tester_ids", [], { shouldDirty: true });
+        setValue("parent_ticket_id", "", { shouldDirty: true });
+        clearErrors(["assignee_ids", "reviewer_ids", "tester_ids", "parent_ticket_id"]);
     }
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        setFormError(null);
-
-        if (!form.project_id) {
-            setFormError("Please select a project.");
-            return;
-        }
-
-        if (!form.title.trim()) {
-            setFormError("Ticket title is required.");
-            return;
-        }
-
-        if (form.title.trim().length > 255) {
-            setFormError("Ticket title cannot exceed 255 characters.");
-            return;
-        }
-
-        if (
-            form.start_date &&
-            form.due_date &&
-            form.due_date < form.start_date
-        ) {
-            setFormError("Due date cannot be earlier than start date.");
-            return;
-        }
-
-        const effort = form.estimated_effort.trim()
-            ? Number(form.estimated_effort)
-            : null;
-
-        if (
-            effort !== null &&
-            (!Number.isFinite(effort) ||
-                effort < 0 ||
-                !/^\d{1,8}(\.\d{1,2})?$/.test(form.estimated_effort.trim()))
-        ) {
-            setFormError(
-                "Estimated effort must be a non-negative number with at most two decimal places.",
-            );
-            return;
-        }
-
-        const labels = form.labels
-            .split(/[,\n]/)
-            .map((label) => label.trim())
-            .filter(Boolean);
-
-        if (labels.length > 20) {
-            setFormError("You can add a maximum of 20 labels.");
-            return;
-        }
-
-        if (labels.some((label) => label.length > 40)) {
-            setFormError("Each label cannot exceed 40 characters.");
-            return;
-        }
-
-        const input: CreateTicketInput = {
-            project_id: form.project_id,
-            title: form.title.trim(),
-            description: form.description.trim() || null,
-            type: form.type,
-            priority: form.priority,
-            status: form.status,
-            assignee_id: form.assignee_ids[0] ?? null,
-            reviewer_id: form.reviewer_ids[0] ?? null,
-            tester_id: form.tester_ids[0] ?? null,
-            assignee_ids: form.assignee_ids,
-            reviewer_ids: form.reviewer_ids,
-            tester_ids: form.tester_ids,
-            start_date: form.start_date || null,
-            due_date: form.due_date || null,
+    const handleSubmit = handleFormSubmit((values) => {
+        const labels = values.labels.split(/[,\\n]/).map((label) => label.trim()).filter(Boolean);
+        const effort = values.estimated_effort.trim() ? Number(values.estimated_effort) : null;
+        createMutation.mutate({
+            project_id: values.project_id,
+            title: values.title.trim(),
+            description: values.description.trim() || null,
+            type: values.type,
+            priority: values.priority,
+            status: values.status,
+            assignee_id: values.assignee_ids[0] ?? null,
+            reviewer_id: values.reviewer_ids[0] ?? null,
+            tester_id: values.tester_ids[0] ?? null,
+            assignee_ids: values.assignee_ids,
+            reviewer_ids: values.reviewer_ids,
+            tester_ids: values.tester_ids,
+            start_date: values.start_date || null,
+            due_date: values.due_date || null,
             estimated_effort: effort,
             labels,
-            parent_ticket_id: form.parent_ticket_id || null,
-        };
-
-        createMutation.mutate(input);
-    }
+            parent_ticket_id: values.parent_ticket_id || null,
+        });
+    });
 
     if (isCheckingAuth || !user) {
         return (
@@ -600,6 +570,8 @@ export default function CreateTicketPage() {
                                     </label>
                                     <select
                                         id="project_id"
+                                        aria-invalid={Boolean(errors.project_id)}
+                                        aria-describedby={errors.project_id ? "ticket-project-error" : undefined}
                                         required
                                         value={form.project_id}
                                         onChange={(event) =>
@@ -622,6 +594,7 @@ export default function CreateTicketPage() {
                                             </option>
                                         ))}
                                     </select>
+                                    <FormFieldError id="ticket-project-error" message={errors.project_id?.message} />
                                     {!projectsQuery.isLoading && projects.length === 0 && (
                                         <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">
                                             No available non-archived projects were found.
@@ -635,6 +608,8 @@ export default function CreateTicketPage() {
                                     </label>
                                     <input
                                         id="title"
+                                        aria-invalid={Boolean(errors.title)}
+                                        aria-describedby={errors.title ? "ticket-title-error" : undefined}
                                         required
                                         maxLength={255}
                                         value={form.title}
@@ -647,6 +622,7 @@ export default function CreateTicketPage() {
                                     <p className="mt-1 text-right text-[10px] text-slate-400">
                                         {form.title.length}/255
                                     </p>
+                                    <FormFieldError id="ticket-title-error" message={errors.title?.message} />
                                 </div>
 
                                 <div className="sm:col-span-2">
@@ -817,6 +793,8 @@ export default function CreateTicketPage() {
                                     </label>
                                     <input
                                         id="due_date"
+                                        aria-invalid={Boolean(errors.due_date)}
+                                        aria-describedby={errors.due_date ? "ticket-due-date-error" : undefined}
                                         type="date"
                                         value={form.due_date}
                                         onChange={(event) =>
@@ -825,6 +803,7 @@ export default function CreateTicketPage() {
                                         min={form.start_date || undefined}
                                         className={INPUT_CLASS}
                                     />
+                                    <FormFieldError id="ticket-due-date-error" message={errors.due_date?.message} />
                                 </div>
 
                                 <div>
@@ -834,6 +813,8 @@ export default function CreateTicketPage() {
                                     <div className="relative">
                                         <input
                                             id="estimated_effort"
+                                            aria-invalid={Boolean(errors.estimated_effort)}
+                                            aria-describedby={errors.estimated_effort ? "ticket-effort-error" : undefined}
                                             type="number"
                                             min="0"
                                             step="0.25"
@@ -851,6 +832,7 @@ export default function CreateTicketPage() {
                                             Hours
                                         </span>
                                     </div>
+                                    <FormFieldError id="ticket-effort-error" message={errors.estimated_effort?.message} />
                                 </div>
 
                                 <div>
@@ -910,10 +892,11 @@ export default function CreateTicketPage() {
                                     <p className="mt-1.5 text-[11px] text-slate-400">
                                         Separate labels with commas or new lines. Maximum 20 labels, 40 characters each.
                                     </p>
+                                    <FormFieldError message={errors.labels?.message} />
                                 </div>
                             </FormSection>
 
-                            {(formError || createMutation.error) && (
+                            {createMutation.error && (
                                 <div
                                     role="alert"
                                     className="flex items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200"
@@ -924,10 +907,9 @@ export default function CreateTicketPage() {
                                             Unable to create ticket
                                         </p>
                                         <p className="mt-1">
-                                            {formError ||
-                                                (createMutation.error instanceof Error
-                                                    ? createMutation.error.message
-                                                    : "An unexpected error occurred.")}
+                                            {createMutation.error instanceof Error
+                                                ? createMutation.error.message
+                                                : "An unexpected error occurred."}
                                         </p>
                                     </div>
                                 </div>
