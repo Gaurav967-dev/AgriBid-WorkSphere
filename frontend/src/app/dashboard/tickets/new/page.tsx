@@ -199,6 +199,7 @@ export default function CreateTicketPage() {
 
     const [form, setForm] = useState<FormState>(INITIAL_FORM);
     const [formError, setFormError] = useState<string | null>(null);
+    const [parentOptionsProjectId, setParentOptionsProjectId] = useState<string | null>(null);
 
     const { collapsed, toggleCollapsed } = useWorkspaceSidebarState();
 
@@ -283,7 +284,11 @@ export default function CreateTicketPage() {
                 sortBy: "number",
                 sortOrder: "asc",
             }),
-        enabled: Boolean(form.project_id) && Boolean(canCreateTicket),
+        enabled:
+            Boolean(form.project_id) &&
+            parentOptionsProjectId === form.project_id &&
+            Boolean(canCreateTicket),
+        staleTime: 60_000,
     });
 
     const projects = (projectsQuery.data?.items ?? []).filter(
@@ -346,6 +351,7 @@ export default function CreateTicketPage() {
     }
 
     function handleProjectChange(projectId: string) {
+        setParentOptionsProjectId(null);
         setForm((current) => ({
             ...current,
             project_id: projectId,
@@ -829,6 +835,7 @@ export default function CreateTicketPage() {
                                     </label>
                                     <select
                                         id="parent_ticket_id"
+                                        onFocus={() => setParentOptionsProjectId(form.project_id)}
                                         value={form.parent_ticket_id}
                                         onChange={(event) =>
                                             updateField(
@@ -836,10 +843,14 @@ export default function CreateTicketPage() {
                                                 event.target.value,
                                             )
                                         }
-                                        disabled={!form.project_id || parentTicketsQuery.isLoading}
+                                        disabled={!form.project_id}
                                         className={INPUT_CLASS}
                                     >
-                                        <option value="">No parent ticket</option>
+                                        <option value="">
+                                            {parentTicketsQuery.isLoading
+                                                ? "Loading parent tickets..."
+                                                : "No parent ticket"}
+                                        </option>
                                         {parentTickets.map((ticket) => (
                                             <option key={ticket.id} value={ticket.id}>
                                                 {ticket.ticket_key} — {ticket.title}

@@ -563,13 +563,15 @@ export default function TicketsPage() {
     const projectsQuery = useQuery({
         queryKey: ["ticket-project-filter-options"],
         queryFn: () => getProjects({ page: 1, pageSize: 100, status: "ALL" }),
-        enabled: !isCheckingAuth && Boolean(user),
+        enabled: !isCheckingAuth && Boolean(user) && filterOpen,
+        staleTime: 60_000,
     });
 
     const filterOptionsQuery = useQuery({
         queryKey: ["ticket-filter-options", projectId],
         queryFn: () => getTicketFilterOptions(projectId === "ALL" ? undefined : projectId),
-        enabled: !isCheckingAuth && Boolean(user) && filtersInitialized,
+        enabled: !isCheckingAuth && Boolean(user) && filtersInitialized && filterOpen,
+        staleTime: 60_000,
     });
 
     const ticketFilters = {
@@ -763,7 +765,17 @@ export default function TicketsPage() {
             if (records.length === 0) throw new Error("The selected file does not contain any task rows.");
             if (records.length > IMPORT_LIMIT) throw new Error(`Import is limited to ${IMPORT_LIMIT} tasks per file.`);
 
-            const projectByKey = new Map(projects.map((project) => [project.key.toLowerCase(), project.id]));
+            const projectOptions = await queryClient.ensureQueryData({
+                queryKey: ["ticket-project-filter-options"],
+                queryFn: () => getProjects({ page: 1, pageSize: 100, status: "ALL" }),
+                staleTime: 60_000,
+            });
+            const projectByKey = new Map(
+                projectOptions.items.map((project) => [
+                    project.key.toLowerCase(),
+                    project.id,
+                ]),
+            );
             for (const [index, record] of records.entries()) {
                 if (!record || typeof record !== "object" || Array.isArray(record)) throw new Error(`Row ${index + 2}: expected a task object.`);
                 const title = String(record.title ?? record.name ?? "").trim();

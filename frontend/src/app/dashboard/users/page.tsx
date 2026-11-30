@@ -119,6 +119,7 @@ export default function UsersPage() {
     const [roleFilter, setRoleFilter] =
         useState<ManagementRoleFilter>("ALL");
     const [teamFilter, setTeamFilter] = useState("");
+    const [hasOpenedTeamFilter, setHasOpenedTeamFilter] = useState(false);
     const [sortBy, setSortBy] =
         useState<UserManagementSortField>("created_at");
     const [sortOrder, setSortOrder] = useState<"asc" | "desc">("desc");
@@ -179,7 +180,7 @@ export default function UsersPage() {
     const teamsQuery = useQuery({
         queryKey: ["teams", "users-filter-options"],
         queryFn: () => getTeams(1, 100, "", "ACTIVE"),
-        enabled: !isCheckingAuth && isAdmin,
+        enabled: !isCheckingAuth && isAdmin && hasOpenedTeamFilter,
         staleTime: 60_000,
     });
 
@@ -379,6 +380,7 @@ export default function UsersPage() {
                                     <div className="flex flex-wrap items-center justify-end gap-2 sm:ml-auto">
                                         <details className="relative">
                                             <summary
+                                                onClick={() => setHasOpenedTeamFilter(true)}
                                                 aria-label="Open user filters"
                                                 className="inline-flex h-9 cursor-pointer list-none items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:bg-slate-800 [&::-webkit-details-marker]:hidden"
                                             >

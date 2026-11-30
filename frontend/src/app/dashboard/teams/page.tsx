@@ -263,7 +263,10 @@ export default function TeamsPage() {
     const usersQuery = useQuery({
         queryKey: ["teams", "active-users"],
         queryFn: () => getActiveUsers(1, 100),
-        enabled: !isCheckingAuth && isAdmin,
+        enabled:
+            !isCheckingAuth &&
+            isAdmin &&
+            (formMode === "create" || Boolean(selectedTeamId)),
         staleTime: 60_000,
     });
 
