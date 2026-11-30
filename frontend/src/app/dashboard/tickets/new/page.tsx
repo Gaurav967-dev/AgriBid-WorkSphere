@@ -90,18 +90,18 @@ const createTicketSchema: z.ZodType<FormState> = z.object({
     description: z.string().max(10000, "Description cannot exceed 10000 characters."),
     type: z.enum(["EPIC", "STORY", "TASK", "SUBTASK", "BUG", "IMPROVEMENT", "TECHNICAL_DEBT"]),
     priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]),
-    status: z.custom<TicketStatus>((value) => typeof value === "string"),
+    status: z.enum(["BACKLOG", "TODO", "IN_PROGRESS", "IN_REVIEW", "TESTING", "TESTING_DONE", "BUG_FIXED", "COMPLETED", "BLOCKED", "REOPENED", "CANCELLED"]),
     assignee_ids: z.array(z.string()),
     reviewer_ids: z.array(z.string()),
     tester_ids: z.array(z.string()),
     start_date: z.string(),
     due_date: z.string(),
     estimated_effort: z.string().refine(
-        (value) => !value.trim() || (/^\\d{1,8}(\\.\\d{1,2})?$/.test(value.trim()) && Number.isFinite(Number(value)) && Number(value) >= 0),
+        (value) => !value.trim() || (/^\d{1,8}(\.\d{1,2})?$/.test(value.trim()) && Number.isFinite(Number(value)) && Number(value) >= 0),
         "Estimated effort must be a non-negative number with at most two decimal places.",
     ),
     labels: z.string().superRefine((value, context) => {
-        const labels = value.split(/[,\\n]/).map((label) => label.trim()).filter(Boolean);
+        const labels = value.split(/[,\n]/).map((label) => label.trim()).filter(Boolean);
         if (labels.length > 20) context.addIssue({ code: "custom", message: "You can add a maximum of 20 labels." });
         if (labels.some((label) => label.length > 40)) context.addIssue({ code: "custom", message: "Each label cannot exceed 40 characters." });
     }),
