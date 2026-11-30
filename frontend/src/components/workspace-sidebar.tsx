@@ -467,12 +467,19 @@ export function WorkspaceSidebar({
 
     return (
         <>
-            <div className="sticky top-0 hidden h-dvh max-h-dvh shrink-0 self-start overflow-hidden md:block">
+            {/* Reserve the sidebar width in the page layout while keeping the
+                actual desktop navigation anchored to the viewport. This keeps it
+                visible when either the document or a page content panel scrolls. */}
+            <div
+                aria-hidden="true"
+                className={`hidden h-dvh shrink-0 md:block ${collapsed ? "w-16" : "w-[224px]"}`}
+            />
+            <div className="fixed inset-y-0 left-0 z-40 hidden h-dvh max-h-dvh overflow-hidden md:block">
                 <Suspense
                     fallback={
                         <aside
                             aria-hidden="true"
-                            className={`h-dvh max-h-dvh shrink-0 overflow-hidden border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${collapsed ? "w-16" : "w-[224px]"}`}
+                            className={`h-full max-h-dvh shrink-0 overflow-hidden border-r border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 ${collapsed ? "w-16" : "w-[224px]"}`}
                         />
                     }
                 >
