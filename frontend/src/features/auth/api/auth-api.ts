@@ -111,8 +111,19 @@ export async function authenticatedFetch(
     let response = await sendRequest();
 
     if (response.status === 401) {
-        await refreshAccessToken();
-        response = await sendRequest();
+        try {
+            await refreshAccessToken();
+            response = await sendRequest();
+        } catch (error) {
+            verifiedUserCache = null;
+            verifyInFlight = null;
+            throw error;
+        }
+
+        if (response.status === 401) {
+            verifiedUserCache = null;
+            verifyInFlight = null;
+        }
     }
 
     return response;

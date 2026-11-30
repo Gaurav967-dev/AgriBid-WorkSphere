@@ -388,6 +388,7 @@ def test_legacy_scoped_logout_alias_remains_compatible(auth_environment) -> None
         assert len(auth_sessions) == 1
         assert auth_sessions[0].revoked_at is not None
 
+
 def test_legacy_separate_id_token_verification_endpoint_is_removed(auth_environment) -> None:
     client, session_factory = auth_environment
     create_test_user(session_factory)
@@ -406,6 +407,11 @@ def test_refresh_token_cookie_is_sent_only_to_refresh_token_routes(auth_environm
     verification = client.get("/api/v1/auth/verify-token")
     assert verification.status_code == 200
     assert "refresh_token=" not in verification.request.headers.get("cookie", "")
+
+    # Sign in again so the refresh request is tested while a fresh ID cookie exists.
+    logout = client.post("/api/v1/auth/logout")
+    assert logout.status_code == 200
+    assert sign_in(client).status_code == 200
 
     refresh = client.post("/api/v1/auth/refresh-token")
     assert refresh.status_code == 200
