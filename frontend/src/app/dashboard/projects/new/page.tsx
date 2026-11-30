@@ -226,7 +226,7 @@ export default function CreateProjectPage() {
 
         observer.observe(footerActions);
         return () => observer.disconnect();
-    }, []);
+    }, [isCheckingAuth, user]);
 
     function updateField<K extends keyof FormState>(
         field: K,
