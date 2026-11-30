@@ -304,7 +304,7 @@ export default function CreateTicketPage() {
         return () => {
             active = false;
         };
-    }, [router]);
+    }, [router, setValue]);
 
     // Only load projects after authentication.
     const projectsQuery = useQuery({

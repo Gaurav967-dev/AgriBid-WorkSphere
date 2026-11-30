@@ -305,7 +305,7 @@ export default function CreateProjectPage() {
         return () => {
             active = false;
         };
-    }, [router]);
+    }, [router, setValue]);
 
     const optionsQuery = useQuery({
         queryKey: ["project-form-options", form.team_ids],
