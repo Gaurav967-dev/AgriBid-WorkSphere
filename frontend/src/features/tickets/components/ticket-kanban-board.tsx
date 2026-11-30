@@ -642,7 +642,7 @@ export function TicketKanbanBoard({
                                 onDrop={(event) => handleDrop(event, column.value)}
                                 className="flex h-full w-[300px] max-w-[calc(100vw-300px)] shrink-0 flex-col lg:w-[360px]"
                             >
-                                <div className={`flex max-h-full flex-col rounded-lg border border-slate-200 bg-slate-100/70 p-3 transition-colors dark:border-slate-800 dark:bg-slate-900/60 ${isTarget ? "ring-2 ring-slate-400 ring-offset-2 dark:ring-offset-slate-950" : ""}`}>
+                                <div className={`flex max-h-full flex-col rounded-lg border border-slate-200 bg-slate-100/70 p-3 pb-2 transition-colors dark:border-slate-800 dark:bg-slate-900/60 ${isTarget ? "ring-2 ring-slate-400 ring-offset-2 dark:ring-offset-slate-950" : ""}`}>
                                 <header className="mb-2 flex shrink-0 items-center justify-between rounded-lg">
                                     <div className="flex min-w-0 items-center gap-2">
                                         <TicketStatusGlyph status={column.value} />
@@ -663,7 +663,7 @@ export function TicketKanbanBoard({
                                 </header>
 
                                 <div data-kanban-column-scroll className="min-h-0 overflow-y-auto overscroll-contain">
-                                    <div className="flex flex-col gap-3 pb-2">
+                                    <div className="flex flex-col gap-3 pb-0">
                                         {columnTickets.map((ticket) => (
                                             <TicketCard
                                                 key={ticket.id}
@@ -696,7 +696,7 @@ export function TicketKanbanBoard({
                                         {canAddTask && (
                                             <Link
                                                 href={`/dashboard/tickets/new?status=${column.value}${projectFilter !== "ALL" ? `&project_id=${encodeURIComponent(projectFilter)}` : ""}`}
-                                                className="inline-flex h-auto shrink-0 items-center gap-2 self-start px-0 py-1 text-xs text-slate-700 hover:bg-transparent hover:text-slate-950 dark:text-slate-300 dark:hover:text-white"
+                                                className="inline-flex h-auto shrink-0 items-center gap-2 self-start px-0 py-0 text-xs text-slate-700 hover:bg-transparent hover:text-slate-950 dark:text-slate-300 dark:hover:text-white"
                                             >
                                                 <Plus className="size-4" /> Add task
                                             </Link>
