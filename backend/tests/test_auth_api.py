@@ -297,8 +297,8 @@ def test_auth_cookie_paths_are_scoped_to_their_endpoints(auth_environment) -> No
 
     cookie_headers = response.headers.get_list("set-cookie")
     cookies = {item.split("=", 1)[0]: item.lower() for item in cookie_headers}
-    assert "path=/api/v1/auth/id-token" in cookies["id_token"]
-    assert "path=/api/v1/auth" in cookies["refresh_token"]
+    assert "path=/api/v1/auth/verify-token" in cookies["id_token"]
+    assert "path=/api/v1/auth/refresh-token" in cookies["refresh_token"]
     assert "path=/;" in cookies["access_token"] or "path=/," in cookies["access_token"]
 
 
@@ -307,11 +307,25 @@ def test_id_token_can_be_verified_once_after_sign_in(auth_environment) -> None:
     create_test_user(session_factory)
     assert sign_in(client).status_code == 200
 
-    response = client.get("/api/v1/auth/id-token/verify")
+    response = client.get("/api/v1/auth/verify-token")
 
     assert response.status_code == 200
     assert response.json()["valid"] is True
     assert response.json()["user"]["role_code"] == "ADMIN"
+    request_cookies = response.request.headers.get("cookie", "")
+    assert "id_token=" in request_cookies
+    assert "access_token=" in request_cookies
+    assert "refresh_token=" not in request_cookies
+    assert any(
+        "id_token=" in item and "max-age=0" in item.lower()
+        and "path=/api/v1/auth/verify-token" in item.lower()
+        for item in response.headers.get_list("set-cookie")
+    )
+
+    # The ID token is consumed once; later verification uses only access.
+    second_response = client.get("/api/v1/auth/verify-token")
+    assert second_response.status_code == 200
+    assert "id_token=" not in second_response.request.headers.get("cookie", "")
 
 
 def test_logout_revokes_session_without_refresh_cookie_on_logout_request(auth_environment) -> None:
@@ -347,9 +361,9 @@ def test_normal_logout_revokes_session_using_refresh_cookie(auth_environment) ->
     create_test_user(session_factory)
     assert sign_in(client).status_code == 200
 
-    # Normal logout must still revoke the session when the access token is gone.
+    # The refresh-token logout sub-route revokes a session without access.
     client.cookies.delete("access_token")
-    response = client.post("/api/v1/auth/logout")
+    response = client.post("/api/v1/auth/refresh-token/logout")
 
     assert response.status_code == 200
     assert response.json()["message"] == "Logged out successfully."
@@ -373,3 +387,36 @@ def test_legacy_scoped_logout_alias_remains_compatible(auth_environment) -> None
         auth_sessions = session.scalars(select(AuthSession)).all()
         assert len(auth_sessions) == 1
         assert auth_sessions[0].revoked_at is not None
+
+def test_legacy_separate_id_token_verification_endpoint_is_removed(auth_environment) -> None:
+    client, session_factory = auth_environment
+    create_test_user(session_factory)
+    assert sign_in(client).status_code == 200
+
+    response = client.get("/api/v1/auth/id-token/verify")
+
+    assert response.status_code == 404
+
+
+def test_refresh_token_cookie_is_sent_only_to_refresh_token_routes(auth_environment) -> None:
+    client, session_factory = auth_environment
+    create_test_user(session_factory)
+    assert sign_in(client).status_code == 200
+
+    verification = client.get("/api/v1/auth/verify-token")
+    assert verification.status_code == 200
+    assert "refresh_token=" not in verification.request.headers.get("cookie", "")
+
+    refresh = client.post("/api/v1/auth/refresh-token")
+    assert refresh.status_code == 200
+    refresh_request_cookies = refresh.request.headers.get("cookie", "")
+    assert "refresh_token=" in refresh_request_cookies
+    assert "id_token=" not in refresh_request_cookies
+
+    refresh_cookie_headers = refresh.headers.get_list("set-cookie")
+    assert any(
+        item.lower().startswith("refresh_token=")
+        and "path=/api/v1/auth/refresh-token" in item.lower()
+        for item in refresh_cookie_headers
+    )
+

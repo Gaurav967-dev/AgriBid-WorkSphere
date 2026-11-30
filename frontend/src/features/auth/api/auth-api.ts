@@ -44,7 +44,16 @@ function responseError(payload: ApiPayload, fallback: string): Error {
     return new Error(fallback);
 }
 
+// Keep one refresh/verification request in flight per tab and reuse a successful
+// verification during internal navigation. A full reload starts a fresh check.
+let refreshInFlight: Promise<void> | null = null;
+let verifyInFlight: Promise<{ user: AuthUser }> | null = null;
+let verifiedUserCache: AuthUser | null = null;
+
 export async function signIn(input: { email: string; password: string }): Promise<void> {
+    verifiedUserCache = null;
+    verifyInFlight = null;
+
     const response = await fetch(endpoint("/auth/sign"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -57,31 +66,6 @@ export async function signIn(input: { email: string; password: string }): Promis
         throw responseError(payload, "Sign-in failed. Check your email and password.");
     }
 }
-
-export async function verifyIdToken(): Promise<{ user: AuthUser }> {
-    const response = await fetch(endpoint("/auth/id-token/verify"), {
-        method: "GET",
-        credentials: "include",
-        cache: "no-store",
-    });
-    const payload = await readPayload(response);
-
-    if (!response.ok) {
-        throw responseError(payload, "Unable to verify the sign-in identity.");
-    }
-
-    const candidate = payload.user ?? payload;
-    if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
-        throw new Error("The ID-token response did not include a user identity.");
-    }
-    return { user: candidate as AuthUser };
-}
-
-// Keep one refresh request in flight per browser tab. This prevents concurrent
-// 401 responses (including React Strict Mode's development effect replay) from
-// attempting to rotate the same one-time refresh token more than once.
-let refreshInFlight: Promise<void> | null = null;
-let verifyInFlight: Promise<{ user: AuthUser }> | null = null;
 
 async function refreshAccessToken(): Promise<void> {
     if (!refreshInFlight) {
@@ -172,19 +156,27 @@ async function verifyTokenRequest(): Promise<{ user: AuthUser }> {
 /** Share the initial verification call as well, avoiding duplicate requests
  * when a component effect is replayed during development. */
 export function verifyToken(): Promise<{ user: AuthUser }> {
+    if (verifiedUserCache) {
+        return Promise.resolve({ user: verifiedUserCache });
+    }
+
     if (!verifyInFlight) {
-        verifyInFlight = verifyTokenRequest().finally(() => {
-            verifyInFlight = null;
-        });
+        verifyInFlight = verifyTokenRequest()
+            .then((result) => {
+                verifiedUserCache = result.user;
+                return result;
+            })
+            .finally(() => {
+                verifyInFlight = null;
+            });
     }
 
     return verifyInFlight;
 }
 
 export async function signOut(): Promise<void> {
-    // The refresh cookie is scoped to /api/v1/auth, so the normal logout
-    // route receives it without using a refresh-token-specific URL.
-    const response = await fetch(endpoint("/auth/logout"), {
+    // The refresh cookie is scoped to refresh-token routes, including logout.
+    const response = await fetch(endpoint("/auth/refresh-token/logout"), {
         method: "POST",
         credentials: "include",
         cache: "no-store",
@@ -193,6 +185,9 @@ export async function signOut(): Promise<void> {
     if (!response.ok) {
         throw responseError(payload, "Unable to complete sign out.");
     }
+
+    verifiedUserCache = null;
+    verifyInFlight = null;
 }
 
 
