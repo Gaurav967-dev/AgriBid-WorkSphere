@@ -307,7 +307,7 @@ function TicketCard({ ticket, isMoving, isDragging, canDrag, onDragStart, onDrag
                     <h3 className="min-w-0 flex-1 text-sm font-medium leading-tight">
                         <Link
                             href={`/dashboard/tickets/${ticket.id}`}
-                            className="line-clamp-2 hover:underline"
+                            className="inline max-w-full hover:underline"
                         >
                             {ticket.title}
                         </Link>
@@ -640,8 +640,9 @@ export function TicketKanbanBoard({
                                     }
                                 }}
                                 onDrop={(event) => handleDrop(event, column.value)}
-                                className={`flex h-full w-[300px] max-w-[calc(100vw-300px)] shrink-0 flex-col rounded-lg border border-slate-200 bg-slate-100/70 p-3 transition-colors dark:border-slate-800 dark:bg-slate-900/60 lg:w-[360px] ${isTarget ? "ring-2 ring-slate-400 ring-offset-2 dark:ring-offset-slate-950" : ""}`}
+                                className="flex h-full w-[300px] max-w-[calc(100vw-300px)] shrink-0 flex-col lg:w-[360px]"
                             >
+                                <div className={`flex max-h-full flex-col rounded-lg border border-slate-200 bg-slate-100/70 p-3 transition-colors dark:border-slate-800 dark:bg-slate-900/60 ${isTarget ? "ring-2 ring-slate-400 ring-offset-2 dark:ring-offset-slate-950" : ""}`}>
                                 <header className="mb-2 flex shrink-0 items-center justify-between rounded-lg">
                                     <div className="flex min-w-0 items-center gap-2">
                                         <TicketStatusGlyph status={column.value} />
@@ -661,8 +662,8 @@ export function TicketKanbanBoard({
                                     )}
                                 </header>
 
-                                <div data-kanban-column-scroll className="flex h-full min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain">
-                                    <div className="flex min-h-full flex-col gap-3 pb-2">
+                                <div data-kanban-column-scroll className="min-h-0 overflow-y-auto overscroll-contain">
+                                    <div className="flex flex-col gap-3 pb-2">
                                         {columnTickets.map((ticket) => (
                                             <TicketCard
                                                 key={ticket.id}
@@ -701,6 +702,7 @@ export function TicketKanbanBoard({
                                             </Link>
                                         )}
                                     </div>
+                                </div>
                                 </div>
                             </section>
                         );

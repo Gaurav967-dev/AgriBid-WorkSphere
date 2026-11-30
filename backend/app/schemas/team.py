@@ -95,6 +95,7 @@ class TeamSummaryResponse(BaseModel):
     status: str
     lead: TeamUserSummaryResponse | None
     member_count: int
+    project_count: int
     created_at: datetime
     updated_at: datetime
     archived_at: datetime | None

@@ -1471,3 +1471,31 @@ def test_priority_sort_uses_ticket_priority_order(ticket_environment):
         "LOW", "MEDIUM", "HIGH", "CRITICAL",
     ]
 
+def test_team_listing_counts_projects_for_primary_and_multiple_team_assignments(
+    ticket_environment,
+):
+    client, _, ids = ticket_environment
+    sign_in_as(client, "ADMIN")
+
+    create_response = client.post(
+        "/api/v1/projects",
+        json={
+            "name": "Second Multi-team Project",
+            "key": "MTEAM",
+            "project_manager_id": str(ids["pm"]),
+            "project_manager_ids": [str(ids["pm"]), str(ids["pm2"])],
+            "team_id": str(ids["team"]),
+            "team_ids": [str(ids["team"]), str(ids["team2"])],
+            "status": "ACTIVE",
+            "visibility": "INTERNAL",
+        },
+    )
+    assert create_response.status_code == 201, create_response.text
+
+    response = client.get("/api/v1/teams", params={"status": "ALL"})
+    assert response.status_code == 200, response.text
+    teams_by_id = {item["id"]: item for item in response.json()["items"]}
+
+    assert teams_by_id[str(ids["team"])]["project_count"] == 2
+    assert teams_by_id[str(ids["team2"])]["project_count"] == 1
+

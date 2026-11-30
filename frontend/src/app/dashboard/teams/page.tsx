@@ -315,9 +315,10 @@ export default function TeamsPage() {
                     return b.member_count - a.member_count;
 
                 case "projects-asc":
+                    return a.project_count - b.project_count || a.name.localeCompare(b.name);
+
                 case "projects-desc":
-                    // Project counts are not available from the current API.
-                    return a.name.localeCompare(b.name);
+                    return b.project_count - a.project_count || a.name.localeCompare(b.name);
 
                 default:
                     return a.name.localeCompare(b.name);
@@ -936,12 +937,12 @@ export default function TeamsPage() {
 
                 {/* Team detail / membership panel */}
                 {selectedTeamId && (
-                    <div className="fixed inset-0 z-[65] flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4">
+                    <div className="fixed inset-0 z-[65] flex items-center justify-center overflow-hidden bg-slate-950/50 p-4">
                         <section
                             role="dialog"
                             aria-modal="true"
                             aria-labelledby="team-detail-title"
-                            className="my-3 max-h-[calc(100vh-1.5rem)] w-full max-w-2xl overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+                            className="my-3 flex max-h-[calc(100vh-1.5rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
                         >
                             {detailQuery.isPending ? (
                                 <div className="flex min-h-64 items-center justify-center gap-3 text-sm text-slate-500">
@@ -969,7 +970,7 @@ export default function TeamsPage() {
                                 </div>
                             ) : (
                                 <>
-                                    <div className="flex items-start justify-between border-b border-slate-100 p-4 dark:border-slate-800">
+                                    <div className="flex shrink-0 items-start justify-between border-b border-slate-100 p-4 dark:border-slate-800">
                                         <div className="min-w-0">
                                             <div className="flex flex-wrap items-center gap-2">
                                                 <h2 id="team-detail-title" className="truncate text-base font-bold text-slate-900 dark:text-white">
@@ -994,9 +995,9 @@ export default function TeamsPage() {
                                         </button>
                                     </div>
 
-                                    <div className="space-y-3 p-3">
+                                    <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-hidden p-3">
                                         {detailTeam.status === "ACTIVE" && (
-                                            <div className="grid gap-3 sm:grid-cols-2">
+                                            <div className="grid shrink-0 gap-3 sm:grid-cols-2">
                                                 <div>
                                                     <label htmlFor="assign-team-lead" className="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-slate-500">
                                                         Team lead
@@ -1039,8 +1040,8 @@ export default function TeamsPage() {
                                             </div>
                                         )}
 
-                                        <div>
-                                            <div className="mb-3 flex items-center justify-between gap-3">
+                                        <div className="flex min-h-0 flex-1 flex-col">
+                                            <div className="mb-3 flex shrink-0 items-center justify-between gap-3">
                                                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">
                                                     Team members
                                                 </h3>
@@ -1054,7 +1055,7 @@ export default function TeamsPage() {
                                                     No active members in this team yet.
                                                 </p>
                                             ) : (
-                                                <div className="divide-y divide-slate-100 rounded-lg border border-slate-100 dark:divide-slate-800 dark:border-slate-800">
+                                                <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-lg border border-slate-100 divide-y divide-slate-100 dark:divide-slate-800 dark:border-slate-800">
                                                     {detailTeam.members.map((member) => (
                                                         <div key={member.id} className="flex items-center justify-between gap-3 px-3 py-3">
                                                             <div className="flex min-w-0 items-center gap-3">
@@ -1179,7 +1180,7 @@ export default function TeamsPage() {
                                         )}
                                     </div>
 
-                                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 p-4 dark:border-slate-800">
+                                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-100 p-4 dark:border-slate-800">
                                         <div className="flex flex-wrap gap-2">
                                             {detailTeam.status === "ACTIVE" && (
                                                 <>
