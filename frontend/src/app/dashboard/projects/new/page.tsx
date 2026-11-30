@@ -1,7 +1,10 @@
 
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import Link from "next/link";
 import { useTodayDate } from "@/lib/use-today-date";
 import { useRouter } from "next/navigation";
@@ -10,7 +13,6 @@ import {
     AlertCircle,
     ArrowLeft,
     CalendarDays,
-    CheckCircle2,
     ChevronDown,
     FolderKanban,
     Menu,
@@ -37,6 +39,7 @@ import {
 import { WorkspaceActions } from "@/components/workspace-actions";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
+import { FormFieldError } from "@/components/form-field-error";
 
 type FormState = {
     name: string;
@@ -63,6 +66,23 @@ const INITIAL_FORM: FormState = {
     status: "PLANNING",
     visibility: "INTERNAL",
 };
+
+const createProjectSchema: z.ZodType<FormState, FormState> = z.object({
+    name: z.string().trim().min(1, "Project name is required.").max(150, "Project name cannot exceed 150 characters."),
+    key: z.string().trim().regex(/^[A-Z][A-Z0-9_]{1,19}$/, "Project key must start with a letter and contain 2–20 uppercase letters, numbers or underscores."),
+    description: z.string().max(5000, "Description cannot exceed 5000 characters."),
+    project_manager_ids: z.array(z.string()).min(1, "Select at least one project manager."),
+    team_ids: z.array(z.string()).min(1, "Select at least one active team."),
+    member_ids: z.array(z.string()),
+    start_date: z.string(),
+    end_date: z.string(),
+    status: z.enum(["PLANNING", "ACTIVE", "ON_HOLD", "COMPLETED"]),
+    visibility: z.enum(["INTERNAL", "PRIVATE"]),
+}).superRefine((values, context) => {
+    if (values.start_date && values.end_date && values.end_date < values.start_date) {
+        context.addIssue({ code: "custom", path: ["end_date"], message: "Project end date cannot be earlier than its start date." });
+    }
+});
 
 const INPUT_CLASS =
     "mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 focus:border-slate-400 focus:ring-2 focus:ring-slate-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:focus:ring-slate-900 dark:disabled:bg-slate-900";
@@ -194,31 +214,51 @@ export default function CreateProjectPage() {
     const [isSigningOut, setIsSigningOut] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-    const [form, setForm] = useState<FormState>(INITIAL_FORM);
-    const [formError, setFormError] = useState<string | null>(null);
+    const {
+        control, setValue, setError, clearErrors,
+        handleSubmit: handleFormSubmit,
+        formState: { errors },
+    } = useForm<FormState>({
+        resolver: zodResolver(createProjectSchema),
+        defaultValues: INITIAL_FORM,
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
+    const form = (useWatch({ control }) ?? INITIAL_FORM) as FormState;
+    const footerActionsRef = useRef<HTMLDivElement | null>(null);
+    const [footerActionsVisible, setFooterActionsVisible] = useState(false);
 
     const { collapsed, toggleCollapsed } = useWorkspaceSidebarState();
 
     const canManageProjects =
         user?.role_code === "ADMIN" || user?.role_code === "PM";
 
-    const selectedManagerIds =
-        form.project_manager_ids.length > 0
-            ? form.project_manager_ids
-            : user?.role_code === "PM" && user.id
-                ? [user.id]
-                : [];
+    const selectedManagerIds = form.project_manager_ids;
+
+    useEffect(() => {
+        const footerActions = footerActionsRef.current;
+        if (!footerActions) return;
+
+        const observer = new IntersectionObserver(
+            ([entry]) => setFooterActionsVisible(entry.isIntersecting),
+            {
+                root: null,
+                // Keep the observer clear of the fixed action bar at the viewport bottom.
+                rootMargin: "0px 0px -88px 0px",
+                threshold: 0.01,
+            },
+        );
+
+        observer.observe(footerActions);
+        return () => observer.disconnect();
+    }, [isCheckingAuth, user]);
 
     function updateField<K extends keyof FormState>(
         field: K,
         value: FormState[K],
     ) {
-        setForm((current) => ({
-            ...current,
-            [field]: value,
-        }));
-
-        setFormError(null);
+        setValue(field, value as never, { shouldDirty: true, shouldValidate: true });
+        clearErrors(field);
     }
 
     useEffect(() => {
@@ -254,10 +294,7 @@ export default function CreateProjectPage() {
 
                 setUser(verifiedUser);
                 if (verifiedUser.role_code === "PM" && verifiedUser.id) {
-                    setForm((current) => ({
-                        ...current,
-                        project_manager_ids: [verifiedUser.id!],
-                    }));
+                    setValue("project_manager_ids", [verifiedUser.id], { shouldDirty: false, shouldValidate: true });
                 }
                 setIsCheckingAuth(false);
             })
@@ -268,7 +305,7 @@ export default function CreateProjectPage() {
         return () => {
             active = false;
         };
-    }, [router]);
+    }, [router, setValue]);
 
     const optionsQuery = useQuery({
         queryKey: ["project-form-options", form.team_ids],
@@ -293,35 +330,25 @@ export default function CreateProjectPage() {
     });
 
     function handleManagerToggle(managerId: string, checked: boolean) {
-        setForm((current) => ({
-            ...current,
-            project_manager_ids: checked
-                ? Array.from(new Set([...current.project_manager_ids, managerId]))
-                : current.project_manager_ids.filter((id) => id !== managerId),
-        }));
-        setFormError(null);
+        const next = checked
+            ? Array.from(new Set([...form.project_manager_ids, managerId]))
+            : form.project_manager_ids.filter((id) => id !== managerId);
+        updateField("project_manager_ids", next);
     }
 
     function handleTeamToggle(teamId: string, checked: boolean) {
-        setForm((current) => ({
-            ...current,
-            team_ids: checked
-                ? Array.from(new Set([...current.team_ids, teamId]))
-                : current.team_ids.filter((id) => id !== teamId),
-            member_ids: checked ? current.member_ids : [],
-        }));
-        setFormError(null);
+        const next = checked
+            ? Array.from(new Set([...form.team_ids, teamId]))
+            : form.team_ids.filter((id) => id !== teamId);
+        updateField("team_ids", next);
+        if (!checked) updateField("member_ids", []);
     }
 
     function handleMemberToggle(memberId: string, checked: boolean) {
-        setForm((current) => ({
-            ...current,
-            member_ids: checked
-                ? [...current.member_ids, memberId]
-                : current.member_ids.filter((id) => id !== memberId),
-        }));
-
-        setFormError(null);
+        const next = checked
+            ? [...form.member_ids, memberId]
+            : form.member_ids.filter((id) => id !== memberId);
+        updateField("member_ids", next);
     }
 
     function handleKeyChange(value: string) {
@@ -331,89 +358,35 @@ export default function CreateProjectPage() {
         );
     }
 
-    function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-        setFormError(null);
-
-        const name = form.name.trim();
-        const key = form.key.trim().toUpperCase();
-
-        if (!name) {
-            setFormError("Project name is required.");
+    const handleSubmit = handleFormSubmit((values) => {
+        if (values.project_manager_ids.some((id: string) => !managers.some((manager) => manager.id === id))) {
+            setError("project_manager_ids", { type: "validate", message: "One or more selected project managers are not available." });
             return;
         }
-
-        if (!/^[A-Z][A-Z0-9_]{1,19}$/.test(key)) {
-            setFormError(
-                "Project key must start with a letter and contain 2–20 uppercase letters, numbers or underscores.",
-            );
+        if (values.member_ids.length && !teamMembers.length) {
+            setError("member_ids", { type: "validate", message: "Project member options are unavailable. Reload the team options." });
             return;
         }
-
-        if (!form.team_ids.length) {
-            setFormError("Please select at least one active team.");
+        const validMemberIds = new Set(teamMembers.map((member) => member.id));
+        if (values.member_ids.some((id: string) => !validMemberIds.has(id))) {
+            setError("member_ids", { type: "validate", message: "Selected members must be active members of one of the assigned teams." });
             return;
         }
-
-        if (!selectedManagerIds.length) {
-            setFormError("Please select at least one project manager.");
-            return;
-        }
-
-        if (selectedManagerIds.some((id) => !managers.some((manager) => manager.id === id))) {
-            setFormError("One or more selected project managers are not available.");
-            return;
-        }
-
-        if (
-            !teamMembers.length &&
-            form.member_ids.length
-        ) {
-            setFormError(
-                "Project member options are unavailable. Reload the team options.",
-            );
-            return;
-        }
-
-        const validMemberIds = new Set(
-            teamMembers.map((member) => member.id),
-        );
-
-        if (form.member_ids.some((id) => !validMemberIds.has(id))) {
-            setFormError(
-                "One or more selected members are not active members of any selected team.",
-            );
-            return;
-        }
-
-        if (
-            form.start_date &&
-            form.end_date &&
-            form.end_date < form.start_date
-        ) {
-            setFormError(
-                "Project end date cannot be earlier than its start date.",
-            );
-            return;
-        }
-
-        const input: CreateProjectInput = {
-            name,
-            key,
-            description: form.description.trim() || null,
-            project_manager_id: selectedManagerIds[0],
-            team_id: form.team_ids[0],
-            project_manager_ids: selectedManagerIds,
-            team_ids: form.team_ids,
-            member_ids: form.member_ids,
-            start_date: form.start_date || null,
-            end_date: form.end_date || null,
-            status: form.status,
-            visibility: form.visibility,
-        };
-
-        createMutation.mutate(input);
-    }
+        createMutation.mutate({
+            name: values.name.trim(),
+            key: values.key.trim().toUpperCase(),
+            description: values.description.trim() || null,
+            project_manager_id: values.project_manager_ids[0],
+            team_id: values.team_ids[0],
+            project_manager_ids: values.project_manager_ids,
+            team_ids: values.team_ids,
+            member_ids: values.member_ids,
+            start_date: values.start_date || null,
+            end_date: values.end_date || null,
+            status: values.status,
+            visibility: values.visibility,
+        });
+    });
 
     async function handleSignOut() {
         setIsSigningOut(true);
@@ -507,7 +480,7 @@ export default function CreateProjectPage() {
                     </div>
                 </header>
 
-                <section className="flex-1 px-2 pb-3 pt-1 sm:px-3 sm:pb-3 sm:pt-1 lg:px-3 lg:pb-3 lg:pt-1">
+                <section className="flex-1 px-2 pb-28 pt-1 sm:px-3 sm:pb-28 sm:pt-1 lg:px-3 lg:pb-28 lg:pt-1">
                     <div className="w-full max-w-none">
                         <Link
                             href="/dashboard/projects"
@@ -526,19 +499,8 @@ export default function CreateProjectPage() {
                             </p>
                         </div>
 
-                        <div className="mt-3 flex items-start gap-2 rounded-lg border border-sky-200 bg-sky-50 p-3 dark:border-sky-900 dark:bg-sky-950/30">
-                            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-sky-600 dark:text-sky-400" />
-                            <div className="text-xs leading-5 text-sky-800 dark:text-sky-200">
-                                <p className="font-semibold">Project setup</p>
-                                <p className="mt-1">
-                                    Each project needs a unique key, an active team and
-                                    an eligible Project Manager. Only active members
-                                    of the selected team can be added.
-                                </p>
-                            </div>
-                        </div>
-
                         <form
+                            id="create-project-form"
                             onSubmit={handleSubmit}
                             className="mt-2 space-y-2"
                         >
@@ -553,6 +515,8 @@ export default function CreateProjectPage() {
                                     </label>
                                     <input
                                         id="project_name"
+                                        aria-invalid={Boolean(errors.name)}
+                                        aria-describedby={errors.name ? "project-name-error" : undefined}
                                         required
                                         maxLength={150}
                                         value={form.name}
@@ -562,6 +526,7 @@ export default function CreateProjectPage() {
                                         placeholder="e.g. AgriBid Website"
                                         className={INPUT_CLASS}
                                     />
+                                    <FormFieldError id="project-name-error" message={errors.name?.message} />
                                 </div>
 
                                 <div>
@@ -570,6 +535,8 @@ export default function CreateProjectPage() {
                                     </label>
                                     <input
                                         id="project_key"
+                                        aria-invalid={Boolean(errors.key)}
+                                        aria-describedby={errors.key ? "project-key-error" : undefined}
                                         required
                                         maxLength={20}
                                         value={form.key}
@@ -583,6 +550,7 @@ export default function CreateProjectPage() {
                                         2–20 characters. Starts with a letter.
                                         Letters, numbers and underscores only.
                                     </p>
+                                    <FormFieldError id="project-key-error" message={errors.key?.message} />
                                 </div>
 
                                 <div className="sm:col-span-2">
@@ -649,6 +617,7 @@ export default function CreateProjectPage() {
                                         placeholder="Select project managers"
                                         disabled={optionsQuery.isLoading || user.role_code === "PM"}
                                     />
+                                    <FormFieldError message={errors.project_manager_ids?.message} />
                                     {selectedManagerIds.length > 0 && (
                                         <div className="mt-2 flex flex-wrap gap-1.5">
                                             {managers.filter((manager) => selectedManagerIds.includes(manager.id)).map((manager) => (
@@ -670,6 +639,7 @@ export default function CreateProjectPage() {
                                         placeholder="Select active teams"
                                         disabled={optionsQuery.isLoading}
                                     />
+                                    <FormFieldError message={errors.team_ids?.message} />
                                     {form.team_ids.length > 0 && (
                                         <div className="mt-2 flex flex-wrap gap-1.5">
                                             {teams.filter((team) => form.team_ids.includes(team.id)).map((team) => (
@@ -748,6 +718,7 @@ export default function CreateProjectPage() {
                                             <p className="mt-1.5 text-[11px] text-slate-400">
                                                 Select multiple active members from the assigned team.
                                             </p>
+                                            <FormFieldError message={errors.member_ids?.message} />
                                         </>
                                     )}
                                 </div>
@@ -781,6 +752,8 @@ export default function CreateProjectPage() {
                                     </label>
                                     <input
                                         id="end_date"
+                                        aria-invalid={Boolean(errors.end_date)}
+                                        aria-describedby={errors.end_date ? "project-end-date-error" : undefined}
                                         type="date"
                                         value={form.end_date}
                                         onChange={(event) =>
@@ -789,6 +762,7 @@ export default function CreateProjectPage() {
                                         min={form.start_date || undefined}
                                         className={INPUT_CLASS}
                                     />
+                                    <FormFieldError id="project-end-date-error" message={errors.end_date?.message} />
                                 </div>
 
                                 <div>
@@ -834,7 +808,7 @@ export default function CreateProjectPage() {
                                 </div>
                             </FormSection>
 
-                            {(formError || createMutation.error) && (
+                            {createMutation.error && (
                                 <div
                                     role="alert"
                                     className="flex items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 p-4 text-rose-700 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200"
@@ -845,16 +819,18 @@ export default function CreateProjectPage() {
                                             Unable to create project
                                         </p>
                                         <p className="mt-1">
-                                            {formError ||
-                                                (createMutation.error instanceof Error
-                                                    ? createMutation.error.message
-                                                    : "An unexpected error occurred.")}
+                                            {createMutation.error instanceof Error
+                                                ? createMutation.error.message
+                                                : "An unexpected error occurred."}
                                         </p>
                                     </div>
                                 </div>
                             )}
 
-                            <div className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row">
+                            <div
+                                ref={footerActionsRef}
+                                className="flex flex-col-reverse justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row"
+                            >
                                 <Link
                                     href="/dashboard/projects"
                                     className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
@@ -889,6 +865,42 @@ export default function CreateProjectPage() {
                     </div>
                 </section>
             </div>
+
+            {!footerActionsVisible && (
+                <div
+                    className={`fixed bottom-0 right-0 z-30 flex items-center justify-end gap-3 border-t border-slate-200 bg-white/95 px-4 py-3 shadow-[0_-8px_24px_rgba(15,23,42,0.06)] backdrop-blur dark:border-slate-800 dark:bg-slate-900/95 sm:px-6 ${collapsed ? "left-0 md:left-16" : "left-0 md:left-56"}`}
+                >
+                    <Link
+                        href="/dashboard/projects"
+                        className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-200 px-5 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                    >
+                        Cancel
+                    </Link>
+                    <button
+                        type="submit"
+                        form="create-project-form"
+                        disabled={
+                            createMutation.isPending ||
+                            optionsQuery.isLoading ||
+                            teams.length === 0 ||
+                            managers.length === 0
+                        }
+                        className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-slate-900 px-5 text-sm font-semibold text-white shadow-sm transition hover:bg-slate-950 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                        {createMutation.isPending ? (
+                            <>
+                                <RefreshCw className="size-4 animate-spin" />
+                                Creating project...
+                            </>
+                        ) : (
+                            <>
+                                <Plus className="size-4" />
+                                Create project
+                            </>
+                        )}
+                    </button>
+                </div>
+            )}
         </main>
     );
 }

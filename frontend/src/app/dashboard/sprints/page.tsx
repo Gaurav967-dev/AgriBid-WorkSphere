@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import Link from "next/link";
 import { useTodayDate } from "@/lib/use-today-date";
 import { useRouter } from "next/navigation";
@@ -43,8 +46,10 @@ import {
     type SprintStatus,
 } from "@/features/sprints/api/sprints-api";
 import { WorkspaceActions } from "@/components/workspace-actions";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
+import { FormFieldError } from "@/components/form-field-error";
 
 const EMPTY_FORM: SprintInput = {
     name: "",
@@ -52,6 +57,17 @@ const EMPTY_FORM: SprintInput = {
     start_date: "",
     end_date: "",
 };
+
+const createSprintSchema = (today: string): z.ZodType<SprintInput, SprintInput> => z.object({
+    name: z.string().trim().min(1, "Sprint name is required.").max(120, "Sprint name cannot exceed 120 characters."),
+    goal: z.string().trim().min(1, "Sprint goal is required.").max(2000, "Sprint goal cannot exceed 2000 characters."),
+    start_date: z.string().min(1, "Select a start date.").refine((value) => !today || value >= today, "Start date cannot be earlier than today."),
+    end_date: z.string().min(1, "Select an end date."),
+}).superRefine((values, context) => {
+    if (values.start_date && values.end_date && values.end_date < values.start_date) {
+        context.addIssue({ code: "custom", path: ["end_date"], message: "Sprint end date cannot be before its start date." });
+    }
+});
 
 const STATUS_STYLES: Record<SprintStatus, string> = {
     PLANNED: "border-sky-200 bg-sky-50 text-sky-700 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300",
@@ -118,13 +134,30 @@ export default function SprintsPage() {
     const [selectedSprintId, setSelectedSprintId] = useState("");
     const [formOpen, setFormOpen] = useState(false);
     const [editingSprintId, setEditingSprintId] = useState<string | null>(null);
-    const [form, setForm] = useState<SprintInput>(EMPTY_FORM);
+    const {
+        register,
+        control,
+        reset,
+        handleSubmit: handleFormSubmit,
+        formState: { errors },
+    } = useForm<SprintInput>({
+        resolver: zodResolver(createSprintSchema(today)),
+        defaultValues: EMPTY_FORM,
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
+    const form = useWatch({ control }) ?? EMPTY_FORM;
     const [formError, setFormError] = useState("");
     const [pageError, setPageError] = useState("");
     const [backlogOpen, setBacklogOpen] = useState(false);
     const [backlogSearch, setBacklogSearch] = useState("");
     const [backlogPage, setBacklogPage] = useState(1);
     const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
+    const [confirmation, setConfirmation] = useState<
+        | { type: "complete-sprint" }
+        | { type: "remove-ticket"; ticketId: string; ticketKey: string }
+        | null
+    >(null);
 
     useEffect(() => {
         let active = true;
@@ -195,7 +228,7 @@ export default function SprintsPage() {
             setSelectedSprintId(sprint.id);
             setFormOpen(false);
             setFormError("");
-            setForm(EMPTY_FORM);
+            reset(EMPTY_FORM);
         },
         onError: (error: Error) => setFormError(error.message),
     });
@@ -254,7 +287,7 @@ export default function SprintsPage() {
 
     function openCreateForm() {
         setEditingSprintId(null);
-        setForm(EMPTY_FORM);
+        reset(EMPTY_FORM);
         setFormError("");
         setFormOpen(true);
     }
@@ -262,7 +295,7 @@ export default function SprintsPage() {
     function openEditForm() {
         if (!selectedSprint) return;
         setEditingSprintId(selectedSprint.id);
-        setForm({
+        reset({
             name: selectedSprint.name,
             goal: selectedSprint.goal,
             start_date: selectedSprint.start_date,
@@ -272,26 +305,17 @@ export default function SprintsPage() {
         setFormOpen(true);
     }
 
-    function submitSprintForm(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
+    const submitSprintForm = handleFormSubmit((values) => {
         setFormError("");
-        const normalized = {
-            name: form.name.trim(),
-            goal: form.goal.trim(),
-            start_date: form.start_date,
-            end_date: form.end_date,
+        const normalized: SprintInput = {
+            name: values.name.trim(),
+            goal: values.goal.trim(),
+            start_date: values.start_date,
+            end_date: values.end_date,
         };
-        if (!normalized.name || !normalized.goal || !normalized.start_date || !normalized.end_date) {
-            setFormError("Complete all sprint fields before saving.");
-            return;
-        }
-        if (normalized.end_date < normalized.start_date) {
-            setFormError("Sprint end date cannot be before its start date.");
-            return;
-        }
         if (editingSprintId) updateMutation.mutate(normalized);
         else createMutation.mutate(normalized);
-    }
+    });
 
     function handleProjectChange(nextProjectId: string) {
         setProjectId(nextProjectId);
@@ -443,7 +467,7 @@ export default function SprintsPage() {
                                                         {selectedSprint.status === "PLANNED" && <button type="button" onClick={openEditForm} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Pencil className="size-3.5" /> Edit</button>}
                                                         {(selectedSprint.status === "PLANNED" || selectedSprint.status === "ACTIVE") && <button type="button" onClick={() => { setBacklogOpen(true); setBacklogPage(1); setSelectedTicketIds([]); }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-700 hover:bg-violet-100 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300"><Plus className="size-3.5" /> Add backlog tickets</button>}
                                                         {selectedSprint.status === "PLANNED" && <button type="button" onClick={() => startMutation.mutate()} disabled={actionPending} className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"><Play className="size-3.5" /> Start sprint</button>}
-                                                        {selectedSprint.status === "ACTIVE" && <button type="button" onClick={() => { if (window.confirm("Complete this sprint? Unfinished, non-cancelled tickets will return to Backlog.")) completeMutation.mutate(); }} disabled={actionPending} className="inline-flex h-9 items-center gap-2 rounded-lg bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50"><CheckCircle2 className="size-3.5" /> Complete sprint</button>}
+                                                        {selectedSprint.status === "ACTIVE" && <button type="button" onClick={() => setConfirmation({ type: "complete-sprint" })} disabled={actionPending} className="inline-flex h-9 items-center gap-2 rounded-lg bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50"><CheckCircle2 className="size-3.5" /> Complete sprint</button>}
                                                     </div>
                                                 )}
                                             </div>
@@ -488,7 +512,7 @@ export default function SprintsPage() {
                                                                 <Link href={`/dashboard/tickets/${ticket.ticket_id}`} className="mt-0.5 block truncate text-xs font-medium hover:text-violet-700 dark:hover:text-violet-300">{ticket.title}</Link>
                                                                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{ticket.assignee_name ?? "Unassigned"}</span><span>Due {formatDate(ticket.due_date)}</span><span>{ticket.status.replaceAll("_", " ")}</span></div>
                                                             </div>
-                                                            {canEditSelected && <button type="button" onClick={() => { if (window.confirm(`Remove ${ticket.ticket_key} from this sprint? If the sprint is active, unfinished work returns to Backlog.`)) removeTicketMutation.mutate(ticket.ticket_id); }} disabled={removeTicketMutation.isPending} aria-label={`Remove ${ticket.ticket_key} from sprint`} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 self-start rounded-md px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-950/30 sm:self-center"><Trash2 className="size-3.5" /> Remove</button>}
+                                                            {canEditSelected && <button type="button" onClick={() => setConfirmation({ type: "remove-ticket", ticketId: ticket.ticket_id, ticketKey: ticket.ticket_key })} disabled={removeTicketMutation.isPending} aria-label={`Remove ${ticket.ticket_key} from sprint`} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 self-start rounded-md px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-950/30 sm:self-center"><Trash2 className="size-3.5" /> Remove</button>}
                                                         </div>
                                                     ))}
                                                 </div>
@@ -504,17 +528,21 @@ export default function SprintsPage() {
 
             {formOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/40 p-3" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setFormOpen(false); }}>
-                    <form onSubmit={submitSprintForm} role="dialog" aria-modal="true" aria-labelledby="sprint-form-title" className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+                    <form noValidate onSubmit={submitSprintForm} role="dialog" aria-modal="true" aria-labelledby="sprint-form-title" className="w-full max-w-lg rounded-xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
                         <div className="flex items-start justify-between gap-3">
                             <div><h2 id="sprint-form-title" className="text-lg font-bold">{editingSprintId ? "Edit sprint" : "Create sprint"}</h2><p className="mt-1 text-xs text-slate-500">Set the sprint goal and planned dates.</p></div>
                             <button type="button" onClick={() => setFormOpen(false)} aria-label="Close form" className="rounded-md p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"><X className="size-4" /></button>
                         </div>
                         <div className="mt-5 space-y-4">
-                            <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Sprint name</span><input autoFocus required maxLength={120} value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" placeholder="e.g. Sprint 1" /></label>
-                            <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Sprint goal</span><textarea required maxLength={2000} rows={3} value={form.goal} onChange={(event) => setForm((current) => ({ ...current, goal: event.target.value }))} className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" placeholder="What should this sprint achieve?" /></label>
+                            <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Sprint name</span><input autoFocus maxLength={120} aria-invalid={Boolean(errors.name)} aria-describedby={errors.name ? "sprint-name-error" : undefined} {...register("name")} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" placeholder="e.g. Sprint 1" />
+                                <FormFieldError id="sprint-name-error" message={errors.name?.message} /></label>
+                            <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Sprint goal</span><textarea maxLength={2000} rows={3} aria-invalid={Boolean(errors.goal)} aria-describedby={errors.goal ? "sprint-goal-error" : undefined} {...register("goal")} className="mt-1.5 w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" placeholder="What should this sprint achieve?" />
+                                <FormFieldError id="sprint-goal-error" message={errors.goal?.message} /></label>
                             <div className="grid gap-3 sm:grid-cols-2">
-                                <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Start date</span><input required type="date" min={today || undefined} value={form.start_date} onChange={(event) => setForm((current) => ({ ...current, start_date: event.target.value }))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" /></label>
-                                <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">End date</span><input required type="date" min={form.start_date || undefined} value={form.end_date} onChange={(event) => setForm((current) => ({ ...current, end_date: event.target.value }))} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" /></label>
+                                <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">Start date</span><input type="date" min={today || undefined} aria-invalid={Boolean(errors.start_date)} aria-describedby={errors.start_date ? "sprint-start-date-error" : undefined} {...register("start_date")} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" />
+                                <FormFieldError id="sprint-start-date-error" message={errors.start_date?.message} /></label>
+                                <label className="block"><span className="text-xs font-semibold text-slate-600 dark:text-slate-300">End date</span><input type="date" min={form.start_date || undefined} aria-invalid={Boolean(errors.end_date)} aria-describedby={errors.end_date ? "sprint-end-date-error" : undefined} {...register("end_date")} className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm outline-none focus:border-violet-400 dark:border-slate-700 dark:bg-slate-950" />
+                                <FormFieldError id="sprint-end-date-error" message={errors.end_date?.message} /></label>
                             </div>
                         </div>
                         {formError && <div className="mt-4"><ErrorBanner message={formError} /></div>}
@@ -572,6 +600,38 @@ export default function SprintsPage() {
                     </div>
                 </div>
             )}
+            <ActionConfirmDialog
+                open={confirmation !== null}
+                onOpenChange={(open) => {
+                    if (!open) setConfirmation(null);
+                }}
+                title={
+                    confirmation?.type === "complete-sprint"
+                        ? "Complete this sprint?"
+                        : `Remove ${confirmation?.ticketKey ?? "this ticket"} from the sprint?`
+                }
+                description={
+                    confirmation?.type === "complete-sprint"
+                        ? "The sprint will be marked complete. Unfinished, non-cancelled tickets will be returned to Backlog."
+                        : selectedSprint?.status === "ACTIVE"
+                            ? "This ticket will be removed from the sprint and returned to Backlog because the sprint is active."
+                            : "This ticket will be unassigned from the sprint. The ticket itself will remain unchanged."
+                }
+                confirmLabel={confirmation?.type === "complete-sprint" ? "Complete sprint" : "Remove ticket"}
+                tone={confirmation?.type === "complete-sprint" ? "primary" : "danger"}
+                icon={confirmation?.type === "complete-sprint" ? CheckCircle2 : Trash2}
+                pending={completeMutation.isPending || removeTicketMutation.isPending}
+                onConfirm={() => {
+                    if (!confirmation) return;
+                    const action = confirmation;
+                    setConfirmation(null);
+                    if (action.type === "complete-sprint") {
+                        completeMutation.mutate();
+                    } else {
+                        removeTicketMutation.mutate(action.ticketId);
+                    }
+                }}
+            />
         </main>
     );
 }

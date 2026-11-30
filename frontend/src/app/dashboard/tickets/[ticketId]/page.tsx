@@ -6,8 +6,10 @@ import {
     useMemo,
     useRef,
     useState,
-    type FormEvent,
 } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import Link from "next/link";
 import { useTodayDate } from "@/lib/use-today-date";
 import { useParams, useRouter } from "next/navigation";
@@ -63,8 +65,10 @@ import { TicketCommentsPanel } from "@/features/tickets/components/ticket-commen
 import { AttachmentsPanel } from "@/features/attachments/components/attachments-panel";
 
 import { WorkspaceActions } from "@/components/workspace-actions";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
+import { FormFieldError } from "@/components/form-field-error";
 
 const STATUS_LABELS: Record<TicketStatus, string> = {
     BACKLOG: "Backlog",
@@ -139,6 +143,47 @@ type EditForm = {
     labels: string;
     parent_ticket_id: string;
 };
+
+const EMPTY_TICKET_EDIT_FORM: EditForm = {
+    title: "",
+    description: "",
+    type: "TASK",
+    priority: "MEDIUM",
+    assignee_ids: [],
+    reviewer_ids: [],
+    tester_ids: [],
+    start_date: "",
+    due_date: "",
+    estimated_effort: "",
+    labels: "",
+    parent_ticket_id: "",
+};
+
+const ticketEditSchema: z.ZodType<EditForm, EditForm> = z.object({
+    title: z.string().trim().min(1, "Ticket title is required.").max(255, "Ticket title cannot exceed 255 characters."),
+    description: z.string().max(10000, "Description cannot exceed 10000 characters."),
+    type: z.enum(["EPIC", "STORY", "TASK", "SUBTASK", "BUG", "IMPROVEMENT", "TECHNICAL_DEBT"]),
+    priority: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]),
+    assignee_ids: z.array(z.string()),
+    reviewer_ids: z.array(z.string()),
+    tester_ids: z.array(z.string()),
+    start_date: z.string(),
+    due_date: z.string(),
+    estimated_effort: z.string().refine(
+        (value) => !value.trim() || (/^\d{1,8}(\.\d{1,2})?$/.test(value.trim()) && Number.isFinite(Number(value)) && Number(value) >= 0),
+        "Estimated effort must be a non-negative number with at most two decimal places.",
+    ),
+    labels: z.string().superRefine((value, context) => {
+        const labels = value.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
+        if (labels.length > 20) context.addIssue({ code: "custom", message: "You can add a maximum of 20 labels." });
+        if (labels.some((item) => item.length > 40)) context.addIssue({ code: "custom", message: "Each label cannot exceed 40 characters." });
+    }),
+    parent_ticket_id: z.string(),
+}).superRefine((values, context) => {
+    if (values.start_date && values.due_date && values.due_date < values.start_date) {
+        context.addIssue({ code: "custom", path: ["due_date"], message: "Due date cannot be earlier than start date." });
+    }
+});
 
 function formatDate(value: string | null): string {
     if (!value) return "Not set";
@@ -372,8 +417,20 @@ export default function TicketDetailsPage() {
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
     const [isEditing, setIsEditing] = useState(false);
-    const [editForm, setEditForm] = useState<EditForm | null>(null);
-    const [editError, setEditError] = useState<string | null>(null);
+    const {
+        register: registerEdit,
+        control: editControl,
+        setValue: setEditValue,
+        reset: resetEditForm,
+        handleSubmit: handleEditFormSubmit,
+        formState: { errors: editErrors },
+    } = useForm<EditForm>({
+        resolver: zodResolver(ticketEditSchema),
+        defaultValues: EMPTY_TICKET_EDIT_FORM,
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
+    const editForm = useWatch({ control: editControl }) ?? EMPTY_TICKET_EDIT_FORM;
 
     const [nextStatus, setNextStatus] = useState<TicketStatus | "">("");
     const [statusReason, setStatusReason] = useState("");
@@ -539,7 +596,7 @@ export default function TicketDetailsPage() {
 
         onSuccess: async () => {
             setIsEditing(false);
-            setEditForm(null);
+            resetEditForm(EMPTY_TICKET_EDIT_FORM);
 
             await Promise.all([
                 queryClient.invalidateQueries({
@@ -605,7 +662,7 @@ export default function TicketDetailsPage() {
     function startEditing() {
         if (!ticket || !canManage) return;
 
-        setEditForm({
+        resetEditForm({
             title: ticket.title,
             description: ticket.description ?? "",
             type: ticket.type,
@@ -615,91 +672,36 @@ export default function TicketDetailsPage() {
             tester_ids: ticket.testers?.map((person) => person.id) ?? (ticket.tester ? [ticket.tester.id] : []),
             start_date: ticket.start_date ?? "",
             due_date: ticket.due_date ?? "",
-            estimated_effort:
-                ticket.estimated_effort === null
-                    ? ""
-                    : String(ticket.estimated_effort),
+            estimated_effort: ticket.estimated_effort === null ? "" : String(ticket.estimated_effort),
             labels: ticket.labels.join(", "),
             parent_ticket_id: ticket.parent_ticket_id ?? "",
         });
 
-        setEditError(null);
         setIsEditing(true);
     }
 
-    function handleEditSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
-
-        if (!ticket || !editForm) return;
-
-        const title = editForm.title.trim();
-
-        if (!title) {
-            setEditError("Ticket title is required.");
-            return;
-        }
-
-        if (
-            editForm.start_date &&
-            editForm.due_date &&
-            editForm.due_date < editForm.start_date
-        ) {
-            setEditError("Due date cannot be before start date.");
-            return;
-        }
-
-        const effort = editForm.estimated_effort.trim()
-            ? Number(editForm.estimated_effort)
-            : null;
-
-        if (
-            effort !== null &&
-            (!Number.isFinite(effort) ||
-                effort < 0 ||
-                !/^\d{1,8}(\.\d{1,2})?$/.test(
-                    editForm.estimated_effort.trim(),
-                ))
-        ) {
-            setEditError("Enter a valid estimated effort.");
-            return;
-        }
-
-        const labels = editForm.labels
-            .split(/[,\n]/)
-            .map((item) => item.trim())
-            .filter(Boolean);
-
-        if (
-            labels.length > 20 ||
-            labels.some((item) => item.length > 40)
-        ) {
-            setEditError(
-                "Maximum 20 labels are allowed, with 40 characters each.",
-            );
-            return;
-        }
-
-        const input: UpdateTicketInput = {
-            title,
-            description: editForm.description.trim() || null,
-            type: editForm.type,
-            priority: editForm.priority,
-            assignee_id: editForm.assignee_ids[0] ?? null,
-            reviewer_id: editForm.reviewer_ids[0] ?? null,
-            tester_id: editForm.tester_ids[0] ?? null,
-            assignee_ids: editForm.assignee_ids,
-            reviewer_ids: editForm.reviewer_ids,
-            tester_ids: editForm.tester_ids,
-            start_date: editForm.start_date || null,
-            due_date: editForm.due_date || null,
+    const handleEditSubmit = handleEditFormSubmit((values) => {
+        if (!ticket) return;
+        const effort = values.estimated_effort.trim() ? Number(values.estimated_effort) : null;
+        const labels = values.labels.split(/[,\n]/).map((item) => item.trim()).filter(Boolean);
+        updateMutation.mutate({
+            title: values.title.trim(),
+            description: values.description.trim() || null,
+            type: values.type,
+            priority: values.priority,
+            assignee_id: values.assignee_ids[0] ?? null,
+            reviewer_id: values.reviewer_ids[0] ?? null,
+            tester_id: values.tester_ids[0] ?? null,
+            assignee_ids: values.assignee_ids,
+            reviewer_ids: values.reviewer_ids,
+            tester_ids: values.tester_ids,
+            start_date: values.start_date || null,
+            due_date: values.due_date || null,
             estimated_effort: effort,
             labels,
-            parent_ticket_id: editForm.parent_ticket_id || null,
-        };
-
-        setEditError(null);
-        updateMutation.mutate(input);
-    }
+            parent_ticket_id: values.parent_ticket_id || null,
+        });
+    });
 
     async function handleCopyLink() {
         try {
@@ -904,17 +906,13 @@ export default function TicketDetailsPage() {
                                                 Title
                                             </label>
                                             <input
-                                                required
+                                                {...registerEdit("title")}
+                                                aria-invalid={Boolean(editErrors.title)}
+                                                aria-describedby={editErrors.title ? "ticket-edit-title-error" : undefined}
                                                 maxLength={255}
-                                                value={editForm.title}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        title: event.target.value,
-                                                    })
-                                                }
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             />
+                                            <FormFieldError id="ticket-edit-title-error" message={editErrors.title?.message} />
                                         </div>
 
                                         <div className="sm:col-span-2">
@@ -922,16 +920,13 @@ export default function TicketDetailsPage() {
                                                 Description
                                             </label>
                                             <textarea
+                                                {...registerEdit("description")}
+                                                aria-invalid={Boolean(editErrors.description)}
+                                                aria-describedby={editErrors.description ? "ticket-edit-description-error" : undefined}
                                                 maxLength={10000}
-                                                value={editForm.description}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        description: event.target.value,
-                                                    })
-                                                }
                                                 className="mt-1.5 min-h-24 w-full rounded-lg border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             />
+                                            <FormFieldError id="ticket-edit-description-error" message={editErrors.description?.message} />
                                         </div>
 
                                         <div>
@@ -939,13 +934,7 @@ export default function TicketDetailsPage() {
                                                 Type
                                             </label>
                                             <select
-                                                value={editForm.type}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        type: event.target.value as TicketType,
-                                                    })
-                                                }
+                                                {...registerEdit("type")}
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             >
                                                 {Object.entries(TYPE_LABELS).map(
@@ -963,13 +952,7 @@ export default function TicketDetailsPage() {
                                                 Priority
                                             </label>
                                             <select
-                                                value={editForm.priority}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        priority: event.target.value as TicketPriority,
-                                                    })
-                                                }
+                                                {...registerEdit("priority")}
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             >
                                                 <option value="LOW">Low</option>
@@ -983,30 +966,33 @@ export default function TicketDetailsPage() {
                                             label="Assignees"
                                             options={projectUsers}
                                             selectedIds={editForm.assignee_ids}
-                                            onChange={(id, checked) => setEditForm({
-                                                ...editForm,
-                                                assignee_ids: checked ? Array.from(new Set([...editForm.assignee_ids, id])) : editForm.assignee_ids.filter((value) => value !== id),
-                                            })}
+                                            onChange={(id, checked) => setEditValue(
+                                                "assignee_ids",
+                                                checked ? Array.from(new Set([...editForm.assignee_ids, id])) : editForm.assignee_ids.filter((value) => value !== id),
+                                                { shouldDirty: true, shouldValidate: true },
+                                            )}
                                         />
 
                                         <TicketAssignmentPicker
                                             label="Reviewers"
                                             options={projectUsers}
                                             selectedIds={editForm.reviewer_ids}
-                                            onChange={(id, checked) => setEditForm({
-                                                ...editForm,
-                                                reviewer_ids: checked ? Array.from(new Set([...editForm.reviewer_ids, id])) : editForm.reviewer_ids.filter((value) => value !== id),
-                                            })}
+                                            onChange={(id, checked) => setEditValue(
+                                                "reviewer_ids",
+                                                checked ? Array.from(new Set([...editForm.reviewer_ids, id])) : editForm.reviewer_ids.filter((value) => value !== id),
+                                                { shouldDirty: true, shouldValidate: true },
+                                            )}
                                         />
 
                                         <TicketAssignmentPicker
                                             label="Testers"
                                             options={testerUsers}
                                             selectedIds={editForm.tester_ids}
-                                            onChange={(id, checked) => setEditForm({
-                                                ...editForm,
-                                                tester_ids: checked ? Array.from(new Set([...editForm.tester_ids, id])) : editForm.tester_ids.filter((value) => value !== id),
-                                            })}
+                                            onChange={(id, checked) => setEditValue(
+                                                "tester_ids",
+                                                checked ? Array.from(new Set([...editForm.tester_ids, id])) : editForm.tester_ids.filter((value) => value !== id),
+                                                { shouldDirty: true, shouldValidate: true },
+                                            )}
                                         />
 
                                         <div>
@@ -1016,14 +1002,8 @@ export default function TicketDetailsPage() {
                                             <input
                                                 type="date"
                                                 min={today || undefined}
-                                                value={editForm.start_date}
                                                 max={editForm.due_date || undefined}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        start_date: event.target.value,
-                                                    })
-                                                }
+                                                {...registerEdit("start_date")}
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             />
                                         </div>
@@ -1034,16 +1014,13 @@ export default function TicketDetailsPage() {
                                             </label>
                                             <input
                                                 type="date"
-                                                value={editForm.due_date}
                                                 min={editForm.start_date || undefined}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        due_date: event.target.value,
-                                                    })
-                                                }
+                                                {...registerEdit("due_date")}
+                                                aria-invalid={Boolean(editErrors.due_date)}
+                                                aria-describedby={editErrors.due_date ? "ticket-edit-due-date-error" : undefined}
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             />
+                                            <FormFieldError id="ticket-edit-due-date-error" message={editErrors.due_date?.message} />
                                         </div>
 
                                         <div>
@@ -1054,15 +1031,12 @@ export default function TicketDetailsPage() {
                                                 type="number"
                                                 min="0"
                                                 step="0.25"
-                                                value={editForm.estimated_effort}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        estimated_effort: event.target.value,
-                                                    })
-                                                }
+                                                {...registerEdit("estimated_effort")}
+                                                aria-invalid={Boolean(editErrors.estimated_effort)}
+                                                aria-describedby={editErrors.estimated_effort ? "ticket-edit-effort-error" : undefined}
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             />
+                                            <FormFieldError id="ticket-edit-effort-error" message={editErrors.estimated_effort?.message} />
                                         </div>
 
                                         <div>
@@ -1070,13 +1044,7 @@ export default function TicketDetailsPage() {
                                                 Parent ticket
                                             </label>
                                             <select
-                                                value={editForm.parent_ticket_id}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        parent_ticket_id: event.target.value,
-                                                    })
-                                                }
+                                                {...registerEdit("parent_ticket_id")}
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             >
                                                 <option value="">No parent</option>
@@ -1112,25 +1080,19 @@ export default function TicketDetailsPage() {
                                                 Labels
                                             </label>
                                             <input
-                                                value={editForm.labels}
-                                                onChange={(event) =>
-                                                    setEditForm({
-                                                        ...editForm,
-                                                        labels: event.target.value,
-                                                    })
-                                                }
+                                                {...registerEdit("labels")}
+                                                aria-invalid={Boolean(editErrors.labels)}
+                                                aria-describedby={editErrors.labels ? "ticket-edit-labels-error" : undefined}
                                                 placeholder="frontend, backend, bug"
                                                 className="mt-1.5 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm dark:border-slate-700 dark:bg-slate-950"
                                             />
+                                            <FormFieldError id="ticket-edit-labels-error" message={editErrors.labels?.message} />
                                         </div>
                                     </div>
 
-                                    {editError && (
-                                        <p
-                                            role="alert"
-                                            className="text-sm text-rose-600"
-                                        >
-                                            {editError}
+                                    {updateMutation.error && (
+                                        <p role="alert" className="text-sm text-rose-600">
+                                            {updateMutation.error.message}
                                         </p>
                                     )}
 
@@ -1139,8 +1101,7 @@ export default function TicketDetailsPage() {
                                             type="button"
                                             onClick={() => {
                                                 setIsEditing(false);
-                                                setEditForm(null);
-                                                setEditError(null);
+                                                resetEditForm(EMPTY_TICKET_EDIT_FORM);
                                             }}
                                             className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold dark:border-slate-700"
                                         >
@@ -1548,64 +1509,16 @@ export default function TicketDetailsPage() {
                 </section>
             </div>
 
-            {showDeleteConfirmation && (
-                <div
-                    className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4"
-                    onMouseDown={(event) => {
-                        if (event.target === event.currentTarget) {
-                            setShowDeleteConfirmation(false);
-                        }
-                    }}
-                >
-                    <section
-                        role="alertdialog"
-                        aria-modal="true"
-                        aria-labelledby="delete-ticket-title"
-                        className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
-                    >
-                        <div className="flex size-10 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/40 dark:text-rose-400">
-                            <Trash2 className="size-5" />
-                        </div>
-
-                        <h2
-                            id="delete-ticket-title"
-                            className="mt-4 text-lg font-bold text-slate-900 dark:text-white"
-                        >
-                            Delete {ticket.ticket_key}?
-                        </h2>
-
-                        <p className="mt-2 text-sm leading-6 text-slate-500 dark:text-slate-400">
-                            This ticket will be soft-deleted and removed from
-                            normal ticket listings. Its existing activity
-                            history will be preserved.
-                        </p>
-
-                        <div className="mt-4 flex flex-col-reverse justify-end gap-2 sm:flex-row">
-                            <button
-                                type="button"
-                                onClick={() =>
-                                    setShowDeleteConfirmation(false)
-                                }
-                                className="rounded-lg border border-slate-200 px-4 py-2.5 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:text-slate-300"
-                            >
-                                Cancel
-                            </button>
-
-                            <button
-                                type="button"
-                                disabled={deleteMutation.isPending}
-                                onClick={() => deleteMutation.mutate()}
-                                className="inline-flex items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50"
-                            >
-                                {deleteMutation.isPending && (
-                                    <RefreshCw className="size-3.5 animate-spin" />
-                                )}
-                                Delete ticket
-                            </button>
-                        </div>
-                    </section>
-                </div>
-            )}
+            <ActionConfirmDialog
+                open={showDeleteConfirmation}
+                onOpenChange={setShowDeleteConfirmation}
+                title={`Delete ${ticket.ticket_key}?`}
+                description="This ticket will be soft-deleted and removed from normal ticket listings. Its existing activity history will be preserved."
+                confirmLabel="Delete ticket"
+                icon={Trash2}
+                pending={deleteMutation.isPending}
+                onConfirm={() => deleteMutation.mutate()}
+            />
         </main>
     );
 }

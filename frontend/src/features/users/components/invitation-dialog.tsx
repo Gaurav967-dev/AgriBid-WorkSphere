@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     createInvitation,
@@ -8,6 +11,23 @@ import {
     type UserRole,
 } from "@/features/users/api/users-api";
 import { getTeams } from "@/features/teams/api/teams-api";
+import { FormFieldError } from "@/components/form-field-error";
+
+type InvitationFormValues = {
+    fullName: string;
+    email: string;
+    employeeId: string;
+    roleCode: UserRole;
+    teamIds: string[];
+};
+
+const invitationSchema: z.ZodType<InvitationFormValues, InvitationFormValues> = z.object({
+    fullName: z.string().trim().min(1, "Full name is required.").max(150, "Full name cannot exceed 150 characters."),
+    email: z.string().trim().email("Enter a valid email address.").max(320, "Email cannot exceed 320 characters."),
+    employeeId: z.string().max(50, "Employee ID cannot exceed 50 characters."),
+    roleCode: z.enum(["ADMIN", "PM", "DEVELOPER", "TESTER"]),
+    teamIds: z.array(z.string()),
+});
 
 type InvitationDialogProps = {
     open: boolean;
@@ -27,11 +47,20 @@ export function InvitationDialog({
 }: InvitationDialogProps) {
     const queryClient = useQueryClient();
 
-    const [fullName, setFullName] = useState("");
-    const [email, setEmail] = useState("");
-    const [employeeId, setEmployeeId] = useState("");
-    const [roleCode, setRoleCode] = useState<UserRole>("DEVELOPER");
-    const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
+    const {
+        register,
+        control,
+        setValue,
+        reset,
+        handleSubmit: handleFormSubmit,
+        formState: { errors },
+    } = useForm<InvitationFormValues>({
+        resolver: zodResolver(invitationSchema),
+        defaultValues: { fullName: "", email: "", employeeId: "", roleCode: "DEVELOPER", teamIds: [] },
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
+    const selectedTeamIds = useWatch({ control, name: "teamIds" }) ?? [];
     const [createdInvitation, setCreatedInvitation] =
         useState<InvitationCreated | null>(null);
     const [copyMessage, setCopyMessage] = useState("");
@@ -60,11 +89,10 @@ export function InvitationDialog({
     const activeTeams = teamsQuery.data?.items ?? [];
 
     function toggleTeam(teamId: string) {
-        setSelectedTeamIds((current) =>
-            current.includes(teamId)
-                ? current.filter((id) => id !== teamId)
-                : [...current, teamId],
-        );
+        const next = selectedTeamIds.includes(teamId)
+            ? selectedTeamIds.filter((id) => id !== teamId)
+            : [...selectedTeamIds, teamId];
+        setValue("teamIds", next, { shouldDirty: true, shouldValidate: true });
     }
 
     useEffect(() => {
@@ -86,35 +114,28 @@ export function InvitationDialog({
     if (!open) return null;
 
     function handleClose() {
-        setFullName("");
-        setEmail("");
-        setEmployeeId("");
-        setRoleCode("DEVELOPER");
-        setSelectedTeamIds([]);
+        reset({ fullName: "", email: "", employeeId: "", roleCode: "DEVELOPER", teamIds: [] });
         setCreatedInvitation(null);
         setCopyMessage("");
         mutation.reset();
         onClose();
     }
 
-    async function handleSubmit(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
+    const handleSubmit = handleFormSubmit(async (values) => {
         setCopyMessage("");
-
         try {
             const result = await mutation.mutateAsync({
-                full_name: fullName.trim(),
-                email: email.trim().toLowerCase(),
-                employee_id: employeeId.trim() || null,
-                role_code: roleCode,
-                team_ids: selectedTeamIds,
+                full_name: values.fullName.trim(),
+                email: values.email.trim().toLowerCase(),
+                employee_id: values.employeeId.trim() || null,
+                role_code: values.roleCode,
+                team_ids: values.teamIds,
             });
-
             setCreatedInvitation(result);
         } catch {
             // The mutation error is displayed below the form.
         }
-    }
+    });
 
     async function handleCopyLink() {
         if (!createdInvitation) return;
@@ -240,7 +261,7 @@ export function InvitationDialog({
                         </button>
                     </div>
                 ) : (
-                    <form onSubmit={handleSubmit} className="mt-4 space-y-3">
+                    <form noValidate onSubmit={handleSubmit} className="mt-4 space-y-3">
                         <div>
                             <label
                                 htmlFor="invite-full-name"
@@ -252,15 +273,14 @@ export function InvitationDialog({
                                 id="invite-full-name"
                                 type="text"
                                 autoComplete="name"
-                                required
                                 maxLength={150}
-                                value={fullName}
-                                onChange={(event) =>
-                                    setFullName(event.target.value)
-                                }
+                                aria-invalid={Boolean(errors.fullName)}
+                                aria-describedby={errors.fullName ? "invite-full-name-error" : undefined}
+                                {...register("fullName")}
                                 placeholder="Enter employee's full name"
                                 className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-violet-500 focus:ring-3 focus:ring-violet-100"
                             />
+                            <FormFieldError id="invite-full-name-error" message={errors.fullName?.message} />
                         </div>
 
                         <div>
@@ -275,15 +295,14 @@ export function InvitationDialog({
                                 id="invite-email"
                                 type="email"
                                 autoComplete="email"
-                                required
                                 maxLength={320}
-                                value={email}
-                                onChange={(event) =>
-                                    setEmail(event.target.value)
-                                }
+                                aria-invalid={Boolean(errors.email)}
+                                aria-describedby={errors.email ? "invite-email-error" : undefined}
+                                {...register("email")}
                                 placeholder="name@agribid.ai"
                                 className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-violet-500 focus:ring-3 focus:ring-violet-100"
                             />
+                            <FormFieldError id="invite-email-error" message={errors.email?.message} />
                         </div>
 
                         <div>
@@ -300,13 +319,13 @@ export function InvitationDialog({
                                 id="invite-employee-id"
                                 type="text"
                                 maxLength={50}
-                                value={employeeId}
-                                onChange={(event) =>
-                                    setEmployeeId(event.target.value)
-                                }
+                                aria-invalid={Boolean(errors.employeeId)}
+                                aria-describedby={errors.employeeId ? "invite-employee-id-error" : undefined}
+                                {...register("employeeId")}
                                 placeholder="Enter employee ID"
                                 className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-violet-500 focus:ring-3 focus:ring-violet-100"
                             />
+                            <FormFieldError id="invite-employee-id-error" message={errors.employeeId?.message} />
                         </div>
 
                         <div>
@@ -319,10 +338,7 @@ export function InvitationDialog({
                             </label>
                             <select
                                 id="invite-role"
-                                value={roleCode}
-                                onChange={(event) =>
-                                    setRoleCode(event.target.value as UserRole)
-                                }
+                                {...register("roleCode")}
                                 className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 outline-none transition focus:border-violet-500 focus:ring-3 focus:ring-violet-100"
                             >
                                 {roles.map((role) => (

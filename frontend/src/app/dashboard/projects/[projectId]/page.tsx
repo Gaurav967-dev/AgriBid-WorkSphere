@@ -1,6 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import Link from "next/link";
 import { useTodayDate } from "@/lib/use-today-date";
 import { useParams, useRouter } from "next/navigation";
@@ -43,6 +46,8 @@ import { signOut, verifyToken, type AuthUser } from "@/features/auth/api/auth-ap
 import { WorkspaceActions } from "@/components/workspace-actions";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
+import { FormFieldError } from "@/components/form-field-error";
 
 const statuses: ProjectStatus[] = [
   "PLANNING",
@@ -51,6 +56,34 @@ const statuses: ProjectStatus[] = [
   "COMPLETED",
   "ARCHIVED",
 ];
+
+type ProjectEditValues = {
+  name: string;
+  description: string;
+  status: ProjectStatus;
+  start_date: string;
+  end_date: string;
+};
+
+const EMPTY_PROJECT_FORM: ProjectEditValues = {
+  name: "",
+  description: "",
+  status: "PLANNING",
+  start_date: "",
+  end_date: "",
+};
+
+const projectEditSchema: z.ZodType<ProjectEditValues, ProjectEditValues> = z.object({
+  name: z.string().trim().min(1, "Project name is required.").max(150, "Project name cannot exceed 150 characters."),
+  description: z.string().max(5000, "Description cannot exceed 5000 characters."),
+  status: z.enum(["PLANNING", "ACTIVE", "ON_HOLD", "COMPLETED", "ARCHIVED"]),
+  start_date: z.string(),
+  end_date: z.string(),
+}).superRefine((values, context) => {
+  if (values.start_date && values.end_date && values.end_date < values.start_date) {
+    context.addIssue({ code: "custom", path: ["end_date"], message: "Project end date cannot be before start date." });
+  }
+});
 
 const statusLabels: Record<ProjectStatus, string> = {
   PLANNING: "Planning",
@@ -142,13 +175,24 @@ export default function ProjectDetailsPage() {
   const [showMemberPicker, setShowMemberPicker] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState("");
   const [notice, setNotice] = useState("");
-  const [form, setForm] = useState({
-    name: "",
-    description: "",
-    status: "PLANNING" as ProjectStatus,
-    start_date: "",
-    end_date: "",
+  const [confirmation, setConfirmation] = useState<
+    | { type: "archive" }
+    | { type: "remove-member"; userId: string; name: string }
+    | null
+  >(null);
+  const {
+    register,
+    control,
+    reset,
+    handleSubmit: handleProjectFormSubmit,
+    formState: { errors: projectFormErrors },
+  } = useForm<ProjectEditValues>({
+    resolver: zodResolver(projectEditSchema),
+    defaultValues: EMPTY_PROJECT_FORM,
+    mode: "onBlur",
+    reValidateMode: "onChange",
   });
+  const form = useWatch({ control }) ?? EMPTY_PROJECT_FORM;
 
   const projectQuery = useQuery({
     queryKey: ["project", projectId],
@@ -183,13 +227,13 @@ export default function ProjectDetailsPage() {
   });
 
   const saveMutation = useMutation({
-    mutationFn: () =>
+    mutationFn: (values: ProjectEditValues) =>
       updateProject(projectId, {
-        name: form.name,
-        description: form.description || null,
-        status: form.status,
-        start_date: form.start_date || null,
-        end_date: form.end_date || null,
+        name: values.name.trim(),
+        description: values.description.trim() || null,
+        status: values.status,
+        start_date: values.start_date || null,
+        end_date: values.end_date || null,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
@@ -245,7 +289,7 @@ export default function ProjectDetailsPage() {
   function beginEditing() {
     if (!project) return;
 
-    setForm({
+    reset({
       name: project.name,
       description: project.description ?? "",
       status: project.status,
@@ -257,40 +301,17 @@ export default function ProjectDetailsPage() {
     setEditing(true);
   }
 
-  function handleSave(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (!form.name.trim()) {
-      setNotice("Project name is required.");
-      return;
-    }
-
-    if (
-      form.start_date &&
-      form.end_date &&
-      form.end_date < form.start_date
-    ) {
-      setNotice("Project end date cannot be before start date.");
-      return;
-    }
-
-    saveMutation.mutate();
-  }
+  const handleSave = handleProjectFormSubmit((values) => {
+    setNotice("");
+    saveMutation.mutate(values);
+  });
 
   function handleArchive() {
-    if (!window.confirm(
-      "Are you sure you want to archive this project?",
-    )) return;
-
-    archiveMutation.mutate();
+    setConfirmation({ type: "archive" });
   }
 
   function handleRemoveMember(userId: string, name: string) {
-    if (!window.confirm(
-      `Remove ${name} from this project? Historical records will be retained.`,
-    )) return;
-
-    removeMemberMutation.mutate(userId);
+    setConfirmation({ type: "remove-member", userId, name });
   }
 
 
@@ -472,25 +493,19 @@ export default function ProjectDetailsPage() {
               <label className="space-y-1 text-xs font-medium">
                 Project name
                 <input
-                  required
+                  {...register("name")}
+                  aria-invalid={Boolean(projectFormErrors.name)}
+                  aria-describedby={projectFormErrors.name ? "project-name-error" : undefined}
                   maxLength={150}
-                  value={form.name}
-                  onChange={(event) => setForm({
-                    ...form,
-                    name: event.target.value,
-                  })}
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-normal outline-none focus:border-violet-500 dark:border-slate-700 dark:bg-slate-950"
                 />
+                <FormFieldError id="project-name-error" message={projectFormErrors.name?.message} />
               </label>
 
               <label className="space-y-1 text-xs font-medium">
                 Project status
                 <select
-                  value={form.status}
-                  onChange={(event) => setForm({
-                    ...form,
-                    status: event.target.value as ProjectStatus,
-                  })}
+                  {...register("status")}
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950"
                 >
                   {statuses.map((status) => (
@@ -504,15 +519,14 @@ export default function ProjectDetailsPage() {
               <label className="space-y-1 text-xs font-medium sm:col-span-2">
                 Description
                 <textarea
+                  {...register("description")}
+                  aria-invalid={Boolean(projectFormErrors.description)}
+                  aria-describedby={projectFormErrors.description ? "project-description-error" : undefined}
                   rows={4}
                   maxLength={5000}
-                  value={form.description}
-                  onChange={(event) => setForm({
-                    ...form,
-                    description: event.target.value,
-                  })}
                   className="w-full resize-y rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-normal dark:border-slate-700 dark:bg-slate-950"
                 />
+                <FormFieldError id="project-description-error" message={projectFormErrors.description?.message} />
               </label>
 
               <label className="space-y-1 text-xs font-medium">
@@ -520,11 +534,7 @@ export default function ProjectDetailsPage() {
                 <input
                   type="date"
                   min={today || undefined}
-                  value={form.start_date}
-                  onChange={(event) => setForm({
-                    ...form,
-                    start_date: event.target.value,
-                  })}
+                  {...register("start_date")}
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950"
                 />
               </label>
@@ -534,13 +544,12 @@ export default function ProjectDetailsPage() {
                 <input
                   type="date"
                   min={form.start_date || undefined}
-                  value={form.end_date}
-                  onChange={(event) => setForm({
-                    ...form,
-                    end_date: event.target.value,
-                  })}
+                  {...register("end_date")}
+                  aria-invalid={Boolean(projectFormErrors.end_date)}
+                  aria-describedby={projectFormErrors.end_date ? "project-end-date-error" : undefined}
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 font-normal dark:border-slate-700 dark:bg-slate-950"
                 />
+                <FormFieldError id="project-end-date-error" message={projectFormErrors.end_date?.message} />
               </label>
 
               <div className="flex justify-end gap-2 sm:col-span-2">
@@ -880,6 +889,36 @@ export default function ProjectDetailsPage() {
           </div>
         </section>
       </div>
+
+      <ActionConfirmDialog
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmation(null);
+        }}
+        title={
+          confirmation?.type === "archive"
+            ? `Archive "${project.name}"?`
+            : `Remove ${confirmation?.name ?? "this member"} from the project?`
+        }
+        description={
+          confirmation?.type === "archive"
+            ? "This project will be moved out of active projects. Its tickets, files, and historical records will be preserved."
+            : "This person will lose access to this project. Existing project records and activity history will be retained."
+        }
+        confirmLabel={confirmation?.type === "archive" ? "Archive project" : "Remove member"}
+        icon={confirmation?.type === "archive" ? Archive : Users}
+        pending={archiveMutation.isPending || removeMemberMutation.isPending}
+        onConfirm={() => {
+          if (!confirmation) return;
+          const action = confirmation;
+          setConfirmation(null);
+          if (action.type === "archive") {
+            archiveMutation.mutate();
+          } else {
+            removeMemberMutation.mutate(action.userId);
+          }
+        }}
+      />
     </main>
   );
 }
