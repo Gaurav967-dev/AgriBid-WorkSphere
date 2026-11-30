@@ -43,6 +43,7 @@ import {
     type SprintStatus,
 } from "@/features/sprints/api/sprints-api";
 import { WorkspaceActions } from "@/components/workspace-actions";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
 
@@ -125,6 +126,11 @@ export default function SprintsPage() {
     const [backlogSearch, setBacklogSearch] = useState("");
     const [backlogPage, setBacklogPage] = useState(1);
     const [selectedTicketIds, setSelectedTicketIds] = useState<string[]>([]);
+    const [confirmation, setConfirmation] = useState<
+        | { type: "complete-sprint" }
+        | { type: "remove-ticket"; ticketId: string; ticketKey: string }
+        | null
+    >(null);
 
     useEffect(() => {
         let active = true;
@@ -443,7 +449,7 @@ export default function SprintsPage() {
                                                         {selectedSprint.status === "PLANNED" && <button type="button" onClick={openEditForm} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 px-3 text-xs font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"><Pencil className="size-3.5" /> Edit</button>}
                                                         {(selectedSprint.status === "PLANNED" || selectedSprint.status === "ACTIVE") && <button type="button" onClick={() => { setBacklogOpen(true); setBacklogPage(1); setSelectedTicketIds([]); }} className="inline-flex h-9 items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 text-xs font-semibold text-violet-700 hover:bg-violet-100 dark:border-violet-900 dark:bg-violet-950/40 dark:text-violet-300"><Plus className="size-3.5" /> Add backlog tickets</button>}
                                                         {selectedSprint.status === "PLANNED" && <button type="button" onClick={() => startMutation.mutate()} disabled={actionPending} className="inline-flex h-9 items-center gap-2 rounded-lg bg-emerald-600 px-3 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"><Play className="size-3.5" /> Start sprint</button>}
-                                                        {selectedSprint.status === "ACTIVE" && <button type="button" onClick={() => { if (window.confirm("Complete this sprint? Unfinished, non-cancelled tickets will return to Backlog.")) completeMutation.mutate(); }} disabled={actionPending} className="inline-flex h-9 items-center gap-2 rounded-lg bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50"><CheckCircle2 className="size-3.5" /> Complete sprint</button>}
+                                                        {selectedSprint.status === "ACTIVE" && <button type="button" onClick={() => setConfirmation({ type: "complete-sprint" })} disabled={actionPending} className="inline-flex h-9 items-center gap-2 rounded-lg bg-violet-700 px-3 text-xs font-semibold text-white hover:bg-violet-800 disabled:opacity-50"><CheckCircle2 className="size-3.5" /> Complete sprint</button>}
                                                     </div>
                                                 )}
                                             </div>
@@ -488,7 +494,7 @@ export default function SprintsPage() {
                                                                 <Link href={`/dashboard/tickets/${ticket.ticket_id}`} className="mt-0.5 block truncate text-xs font-medium hover:text-violet-700 dark:hover:text-violet-300">{ticket.title}</Link>
                                                                 <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-slate-500"><span>{ticket.assignee_name ?? "Unassigned"}</span><span>Due {formatDate(ticket.due_date)}</span><span>{ticket.status.replaceAll("_", " ")}</span></div>
                                                             </div>
-                                                            {canEditSelected && <button type="button" onClick={() => { if (window.confirm(`Remove ${ticket.ticket_key} from this sprint? If the sprint is active, unfinished work returns to Backlog.`)) removeTicketMutation.mutate(ticket.ticket_id); }} disabled={removeTicketMutation.isPending} aria-label={`Remove ${ticket.ticket_key} from sprint`} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 self-start rounded-md px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-950/30 sm:self-center"><Trash2 className="size-3.5" /> Remove</button>}
+                                                            {canEditSelected && <button type="button" onClick={() => setConfirmation({ type: "remove-ticket", ticketId: ticket.ticket_id, ticketKey: ticket.ticket_key })} disabled={removeTicketMutation.isPending} aria-label={`Remove ${ticket.ticket_key} from sprint`} className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 self-start rounded-md px-2 text-xs font-medium text-rose-600 hover:bg-rose-50 disabled:opacity-50 dark:text-rose-300 dark:hover:bg-rose-950/30 sm:self-center"><Trash2 className="size-3.5" /> Remove</button>}
                                                         </div>
                                                     ))}
                                                 </div>
@@ -572,6 +578,38 @@ export default function SprintsPage() {
                     </div>
                 </div>
             )}
+            <ActionConfirmDialog
+                open={confirmation !== null}
+                onOpenChange={(open) => {
+                    if (!open) setConfirmation(null);
+                }}
+                title={
+                    confirmation?.type === "complete-sprint"
+                        ? "Complete this sprint?"
+                        : `Remove ${confirmation?.ticketKey ?? "this ticket"} from the sprint?`
+                }
+                description={
+                    confirmation?.type === "complete-sprint"
+                        ? "The sprint will be marked complete. Unfinished, non-cancelled tickets will be returned to Backlog."
+                        : selectedSprint?.status === "ACTIVE"
+                            ? "This ticket will be removed from the sprint and returned to Backlog because the sprint is active."
+                            : "This ticket will be unassigned from the sprint. The ticket itself will remain unchanged."
+                }
+                confirmLabel={confirmation?.type === "complete-sprint" ? "Complete sprint" : "Remove ticket"}
+                tone={confirmation?.type === "complete-sprint" ? "primary" : "danger"}
+                icon={confirmation?.type === "complete-sprint" ? CheckCircle2 : Trash2}
+                pending={completeMutation.isPending || removeTicketMutation.isPending}
+                onConfirm={() => {
+                    if (!confirmation) return;
+                    const action = confirmation;
+                    setConfirmation(null);
+                    if (action.type === "complete-sprint") {
+                        completeMutation.mutate();
+                    } else {
+                        removeTicketMutation.mutate(action.ticketId);
+                    }
+                }}
+            />
         </main>
     );
 }

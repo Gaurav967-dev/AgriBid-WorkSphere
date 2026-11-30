@@ -37,6 +37,7 @@ import { getTeams } from "@/features/teams/api/teams-api";
 
 import { InvitationDialog } from "@/features/users/components/invitation-dialog";
 import { WorkspaceActions } from "@/components/workspace-actions";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
 
@@ -127,6 +128,7 @@ export default function UsersPage() {
     const [isInvitationDialogOpen, setIsInvitationDialogOpen] =
         useState(false);
     const [revokingId, setRevokingId] = useState<string | null>(null);
+    const [pendingRevoke, setPendingRevoke] = useState<UserManagementRecord | null>(null);
     const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
     useEffect(() => {
@@ -250,15 +252,7 @@ export default function UsersPage() {
 
     function handleRevoke(record: UserManagementRecord) {
         if (!record.invitation_id) return;
-        const confirmed = window.confirm(
-            `Revoke the invitation for ${record.full_name}? The invitation link will no longer be usable.`,
-        );
-        if (!confirmed) return;
-
-        setRevokingId(record.invitation_id);
-        revokeMutation.mutate(record.invitation_id, {
-            onSettled: () => setRevokingId(null),
-        });
+        setPendingRevoke(record);
     }
 
     if (isCheckingAuth || !user) {
@@ -687,6 +681,25 @@ export default function UsersPage() {
             <InvitationDialog
                 open={isInvitationDialogOpen}
                 onClose={() => setIsInvitationDialogOpen(false)}
+            />
+
+            <ActionConfirmDialog
+                open={pendingRevoke !== null}
+                onOpenChange={(open) => {
+                    if (!open) setPendingRevoke(null);
+                }}
+                title={`Revoke invitation for ${pendingRevoke?.full_name ?? "this employee"}?`}
+                description="The invitation link will immediately stop working. The employee will need a new invitation to join the workspace."
+                confirmLabel="Revoke invitation"
+                onConfirm={() => {
+                    const invitationId = pendingRevoke?.invitation_id;
+                    if (!invitationId) return;
+                    setPendingRevoke(null);
+                    setRevokingId(invitationId);
+                    revokeMutation.mutate(invitationId, {
+                        onSettled: () => setRevokingId(null),
+                    });
+                }}
             />
         </div>
     );

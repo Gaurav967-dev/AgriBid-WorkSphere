@@ -24,6 +24,7 @@ import {
     type UserRole,
 } from "@/features/users/api/users-api";
 import { getProjectOptions } from "@/features/projects/api/projects-api";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
 
 function formatDateTime(value: string | null): string {
     if (!value) return "Not recorded";
@@ -55,6 +56,7 @@ export default function EmployeeDetailsPage() {
     const [employeeId, setEmployeeId] = useState("");
     const [roleCode, setRoleCode] = useState<UserRole>("DEVELOPER");
     const [teamIds, setTeamIds] = useState<string[]>([]);
+    const [statusConfirmation, setStatusConfirmation] = useState<boolean | null>(null);
 
     useEffect(() => {
         let mounted = true;
@@ -134,13 +136,7 @@ export default function EmployeeDetailsPage() {
 
     function handleStatusChange() {
         if (!employee) return;
-        const nextStatus = !employee.is_active;
-        const confirmed = window.confirm(
-            nextStatus
-                ? `Reactivate ${employee.full_name}'s account?`
-                : `Deactivate ${employee.full_name}'s account? Their active sessions will be revoked.`,
-        );
-        if (confirmed) statusMutation.mutate(nextStatus);
+        setStatusConfirmation(!employee.is_active);
     }
 
     if (checkingAuth || employeeQuery.isPending) {
@@ -312,6 +308,31 @@ export default function EmployeeDetailsPage() {
                     </section>
                 </aside>
             </div>
+            <ActionConfirmDialog
+                open={statusConfirmation !== null}
+                onOpenChange={(open) => {
+                    if (!open) setStatusConfirmation(null);
+                }}
+                title={
+                    statusConfirmation
+                        ? `Reactivate ${employee.full_name}'s account?`
+                        : `Deactivate ${employee.full_name}'s account?`
+                }
+                description={
+                    statusConfirmation
+                        ? "This employee will be able to sign in to the workspace again."
+                        : "This employee will be unable to sign in, and all of their active sessions will be revoked."
+                }
+                confirmLabel={statusConfirmation ? "Reactivate account" : "Deactivate account"}
+                tone={statusConfirmation ? "success" : "danger"}
+                pending={statusMutation.isPending}
+                onConfirm={() => {
+                    if (statusConfirmation === null) return;
+                    const nextStatus = statusConfirmation;
+                    setStatusConfirmation(null);
+                    statusMutation.mutate(nextStatus);
+                }}
+            />
         </main>
     );
 }

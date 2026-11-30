@@ -55,6 +55,7 @@ import { TeamsDisplayOptions } from "@/features/teams/components/teams-display-o
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
 import { WorkspaceActions } from "@/components/workspace-actions";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
 
 import {
     DEFAULT_TEAM_DISPLAY_PROPERTIES,
@@ -189,6 +190,11 @@ export default function TeamsPage() {
     const [selectedTeamId, setSelectedTeamId] = useState<string | null>(null);
     const [newMemberId, setNewMemberId] = useState("");
     const [newMemberDesignation, setNewMemberDesignation] = useState("");
+    const [confirmation, setConfirmation] = useState<
+        | { type: "archive"; team: Team }
+        | { type: "remove-member"; member: TeamDetails["members"][number]; teamId: string }
+        | null
+    >(null);
 
     const [membershipFilters, setMembershipFilters] = useState<
         MembershipFilter[]
@@ -499,28 +505,16 @@ export default function TeamsPage() {
     }
 
     function handleArchive(team: Team) {
-        const confirmed = window.confirm(
-            `Archive "${team.name}"? Its membership history will be preserved.`,
-        );
-
-        if (confirmed) {
-            archiveMutation.mutate(team.id);
-        }
+        setConfirmation({ type: "archive", team });
     }
 
     function handleRemoveMember(member: TeamDetails["members"][number]) {
         if (!selectedTeamId) return;
-
-        const confirmed = window.confirm(
-            `Remove ${member.user.full_name} from this team? Their membership history will be preserved.`,
-        );
-
-        if (confirmed) {
-            removeMemberMutation.mutate({
-                teamId: selectedTeamId,
-                userId: member.user.id,
-            });
-        }
+        setConfirmation({
+            type: "remove-member",
+            member,
+            teamId: selectedTeamId,
+        });
     }
 
     if (isCheckingAuth || !user) {
@@ -1224,6 +1218,39 @@ export default function TeamsPage() {
                     </div>
                 )}
             </div>
+
+            <ActionConfirmDialog
+                open={confirmation !== null}
+                onOpenChange={(open) => {
+                    if (!open) setConfirmation(null);
+                }}
+                title={
+                    confirmation?.type === "archive"
+                        ? `Archive "${confirmation.team.name}"?`
+                        : `Remove ${confirmation?.member.user.full_name ?? "this member"} from the team?`
+                }
+                description={
+                    confirmation?.type === "archive"
+                        ? "This team will be archived and will no longer be available for new assignments. Its membership history and related records will be preserved."
+                        : "This person will lose membership in this team. Their previous membership history will be preserved."
+                }
+                confirmLabel={confirmation?.type === "archive" ? "Archive team" : "Remove member"}
+                icon={Archive}
+                pending={archiveMutation.isPending || removeMemberMutation.isPending}
+                onConfirm={() => {
+                    if (!confirmation) return;
+                    const action = confirmation;
+                    setConfirmation(null);
+                    if (action.type === "archive") {
+                        archiveMutation.mutate(action.team.id);
+                    } else {
+                        removeMemberMutation.mutate({
+                            teamId: action.teamId,
+                            userId: action.member.user.id,
+                        });
+                    }
+                }}
+            />
         </div>
     );
 }

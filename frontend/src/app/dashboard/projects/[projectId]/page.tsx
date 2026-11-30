@@ -43,6 +43,7 @@ import { signOut, verifyToken, type AuthUser } from "@/features/auth/api/auth-ap
 import { WorkspaceActions } from "@/components/workspace-actions";
 import { WorkspaceSidebar } from "@/components/workspace-sidebar";
 import { useWorkspaceSidebarState } from "@/components/workspace-sidebar-state";
+import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
 
 const statuses: ProjectStatus[] = [
   "PLANNING",
@@ -142,6 +143,11 @@ export default function ProjectDetailsPage() {
   const [showMemberPicker, setShowMemberPicker] = useState(false);
   const [selectedUserId, setSelectedUserId] = useState("");
   const [notice, setNotice] = useState("");
+  const [confirmation, setConfirmation] = useState<
+    | { type: "archive" }
+    | { type: "remove-member"; userId: string; name: string }
+    | null
+  >(null);
   const [form, setForm] = useState({
     name: "",
     description: "",
@@ -278,19 +284,11 @@ export default function ProjectDetailsPage() {
   }
 
   function handleArchive() {
-    if (!window.confirm(
-      "Are you sure you want to archive this project?",
-    )) return;
-
-    archiveMutation.mutate();
+    setConfirmation({ type: "archive" });
   }
 
   function handleRemoveMember(userId: string, name: string) {
-    if (!window.confirm(
-      `Remove ${name} from this project? Historical records will be retained.`,
-    )) return;
-
-    removeMemberMutation.mutate(userId);
+    setConfirmation({ type: "remove-member", userId, name });
   }
 
 
@@ -880,6 +878,36 @@ export default function ProjectDetailsPage() {
           </div>
         </section>
       </div>
+
+      <ActionConfirmDialog
+        open={confirmation !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmation(null);
+        }}
+        title={
+          confirmation?.type === "archive"
+            ? `Archive "${project.name}"?`
+            : `Remove ${confirmation?.name ?? "this member"} from the project?`
+        }
+        description={
+          confirmation?.type === "archive"
+            ? "This project will be moved out of active projects. Its tickets, files, and historical records will be preserved."
+            : "This person will lose access to this project. Existing project records and activity history will be retained."
+        }
+        confirmLabel={confirmation?.type === "archive" ? "Archive project" : "Remove member"}
+        icon={confirmation?.type === "archive" ? Archive : Users}
+        pending={archiveMutation.isPending || removeMemberMutation.isPending}
+        onConfirm={() => {
+          if (!confirmation) return;
+          const action = confirmation;
+          setConfirmation(null);
+          if (action.type === "archive") {
+            archiveMutation.mutate();
+          } else {
+            removeMemberMutation.mutate(action.userId);
+          }
+        }}
+      />
     </main>
   );
 }
