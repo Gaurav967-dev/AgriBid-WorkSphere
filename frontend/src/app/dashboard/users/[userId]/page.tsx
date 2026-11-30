@@ -3,7 +3,9 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { FormEvent } from "react";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
     ArrowLeft,
@@ -25,6 +27,21 @@ import {
 } from "@/features/users/api/users-api";
 import { getProjectOptions } from "@/features/projects/api/projects-api";
 import { ActionConfirmDialog } from "@/components/action-confirm-dialog";
+import { FormFieldError } from "@/components/form-field-error";
+
+type EmployeeEditValues = {
+    fullName: string;
+    employeeId: string;
+    roleCode: UserRole;
+    teamIds: string[];
+};
+
+const employeeEditSchema: z.ZodType<EmployeeEditValues> = z.object({
+    fullName: z.string().trim().min(1, "Full name is required.").max(150, "Full name cannot exceed 150 characters."),
+    employeeId: z.string().max(50, "Employee ID cannot exceed 50 characters."),
+    roleCode: z.enum(["ADMIN", "PM", "DEVELOPER", "TESTER"]),
+    teamIds: z.array(z.string()),
+});
 
 function formatDateTime(value: string | null): string {
     if (!value) return "Not recorded";
@@ -52,10 +69,17 @@ export default function EmployeeDetailsPage() {
     const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
     const [checkingAuth, setCheckingAuth] = useState(true);
     const [editing, setEditing] = useState(false);
-    const [fullName, setFullName] = useState("");
-    const [employeeId, setEmployeeId] = useState("");
-    const [roleCode, setRoleCode] = useState<UserRole>("DEVELOPER");
-    const [teamIds, setTeamIds] = useState<string[]>([]);
+    const {
+        register, control, setValue, reset,
+        handleSubmit: handleFormSubmit,
+        formState: { errors },
+    } = useForm<EmployeeEditValues>({
+        resolver: zodResolver(employeeEditSchema),
+        defaultValues: { fullName: "", employeeId: "", roleCode: "DEVELOPER", teamIds: [] },
+        mode: "onBlur",
+        reValidateMode: "onChange",
+    });
+    const teamIds = useWatch({ control, name: "teamIds" }) ?? [];
     const [statusConfirmation, setStatusConfirmation] = useState<boolean | null>(null);
 
     useEffect(() => {
@@ -112,10 +136,12 @@ export default function EmployeeDetailsPage() {
 
     function startEditing() {
         if (!employee) return;
-        setFullName(employee.full_name);
-        setEmployeeId(employee.employee_id ?? "");
-        setRoleCode(employee.role_code);
-        setTeamIds(employee.teams.map((team) => team.id));
+        reset({
+            fullName: employee.full_name,
+            employeeId: employee.employee_id ?? "",
+            roleCode: employee.role_code,
+            teamIds: employee.teams.map((team) => team.id),
+        });
         setEditing(true);
     }
 
@@ -124,15 +150,14 @@ export default function EmployeeDetailsPage() {
         updateMutation.reset();
     }
 
-    function handleSave(event: FormEvent<HTMLFormElement>) {
-        event.preventDefault();
+    const handleSave = handleFormSubmit((values) => {
         updateMutation.mutate({
-            full_name: fullName.trim(),
-            employee_id: employeeId.trim() || null,
-            role_code: roleCode,
-            team_ids: teamIds,
+            full_name: values.fullName.trim(),
+            employee_id: values.employeeId.trim() || null,
+            role_code: values.roleCode,
+            team_ids: values.teamIds,
         });
-    }
+    });
 
     function handleStatusChange() {
         if (!employee) return;
@@ -205,10 +230,11 @@ export default function EmployeeDetailsPage() {
                     </div>
 
                     {editing ? (
-                        <form onSubmit={handleSave} className="mt-5 space-y-3">
+                        <form noValidate onSubmit={handleSave} className="mt-5 space-y-3">
                             <div>
                                 <label htmlFor="employee-full-name" className="mb-1.5 block text-sm font-medium text-slate-700">Full name</label>
-                                <input id="employee-full-name" required maxLength={150} value={fullName} onChange={(event) => setFullName(event.target.value)} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-violet-500 focus:ring-3 focus:ring-violet-100" />
+                                <input id="employee-full-name" maxLength={150} aria-invalid={Boolean(errors.fullName)} aria-describedby={errors.fullName ? "employee-full-name-error" : undefined} {...register("fullName")} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-violet-500 focus:ring-3 focus:ring-violet-100" />
+                                <FormFieldError id="employee-full-name-error" message={errors.fullName?.message} />
                             </div>
                             <div>
                                 <label htmlFor="employee-email" className="mb-1.5 block text-sm font-medium text-slate-700">Email address</label>
@@ -217,11 +243,12 @@ export default function EmployeeDetailsPage() {
                             </div>
                             <div>
                                 <label htmlFor="employee-id" className="mb-1.5 block text-sm font-medium text-slate-700">Employee ID</label>
-                                <input id="employee-id" maxLength={50} value={employeeId} onChange={(event) => setEmployeeId(event.target.value)} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-violet-500 focus:ring-3 focus:ring-violet-100" />
+                                <input id="employee-id" maxLength={50} aria-invalid={Boolean(errors.employeeId)} aria-describedby={errors.employeeId ? "employee-id-error" : undefined} {...register("employeeId")} className="h-10 w-full rounded-lg border border-slate-300 px-3 text-sm outline-none focus:border-violet-500 focus:ring-3 focus:ring-violet-100" />
+                                <FormFieldError id="employee-id-error" message={errors.employeeId?.message} />
                             </div>
                             <div>
                                 <label htmlFor="employee-role" className="mb-1.5 block text-sm font-medium text-slate-700">Role</label>
-                                <select id="employee-role" value={roleCode} onChange={(event) => setRoleCode(event.target.value as UserRole)} className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-violet-500 focus:ring-3 focus:ring-violet-100">
+                                <select id="employee-role" {...register("roleCode")} className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm outline-none focus:border-violet-500 focus:ring-3 focus:ring-violet-100">
                                     {ROLE_OPTIONS.map((role) => <option key={role.value} value={role.value}>{role.label}</option>)}
                                 </select>
                             </div>
@@ -237,7 +264,7 @@ export default function EmployeeDetailsPage() {
                                     <div className="grid gap-2 sm:grid-cols-2">
                                         {(teamOptionsQuery.data?.teams ?? []).map((team) => (
                                             <label key={team.id} className="flex items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700">
-                                                <input type="checkbox" checked={teamIds.includes(team.id)} onChange={(event) => setTeamIds((current) => event.target.checked ? [...current, team.id] : current.filter((id) => id !== team.id))} className="size-4 rounded border-slate-300 text-violet-700 focus:ring-violet-500" />
+                                                <input type="checkbox" checked={teamIds.includes(team.id)} onChange={(event) => setValue("teamIds", event.target.checked ? [...teamIds, team.id] : teamIds.filter((id) => id !== team.id), { shouldDirty: true, shouldValidate: true })} className="size-4 rounded border-slate-300 text-violet-700 focus:ring-violet-500" />
                                                 <span>{team.name}</span>
                                             </label>
                                         ))}
