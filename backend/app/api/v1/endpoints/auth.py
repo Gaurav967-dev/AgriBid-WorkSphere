@@ -279,33 +279,24 @@ def refresh_token_endpoint(
 
 
 @router.post("/logout")
-@router.post("/refresh-token/logout")
 def logout(
     response: Response,
-    refresh_token: str | None = Cookie(default=None),
     access_token: str | None = Cookie(default=None),
     db: Session = Depends(get_db),
 ) -> dict[str, str]:
-    """Revoke the current session and clear current plus legacy auth cookies.
-
-    Both routes receive the refresh cookie scoped to /api/v1/auth. The normal
-    /logout route is used by the workspace; /refresh-token/logout remains as a
-    backward-compatible alias for clients from previous releases.
-    """
+    """Revoke the current session using its signed access token and clear cookies."""
     now = datetime.now(UTC)
-    auth_session: AuthSession | None = None
 
     try:
-        if refresh_token:
-            auth_session = db.scalar(
-                select(AuthSession)
-                .where(AuthSession.token_hash == hash_refresh_token(refresh_token))
-                .with_for_update()
-            )
-
-        if auth_session is None and access_token:
+        if access_token:
             try:
-                payload = decode_signed_token(access_token, "access")
+                # Expiry is ignored only to identify/revoke the signed session.
+                # All cryptographic claims other than exp remain validated.
+                payload = decode_signed_token(
+                    access_token,
+                    "access",
+                    allow_expired=True,
+                )
                 user_id = UUID(payload["sub"])
                 session_id = UUID(payload["sid"])
             except (jwt.PyJWTError, ValueError, TypeError, KeyError):
@@ -322,9 +313,8 @@ def logout(
                     )
                     .with_for_update()
                 )
-
-        if auth_session is not None and auth_session.revoked_at is None:
-            auth_session.revoked_at = now
+                if auth_session is not None:
+                    auth_session.revoked_at = now
 
         db.commit()
     except SQLAlchemyError:

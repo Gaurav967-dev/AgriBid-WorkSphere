@@ -186,8 +186,8 @@ export function verifyToken(): Promise<{ user: AuthUser }> {
 }
 
 export async function signOut(): Promise<void> {
-    // The refresh cookie is scoped to refresh-token routes, including logout.
-    const response = await fetch(endpoint("/auth/refresh-token/logout"), {
+    // Logout uses the signed access-token cookie; refresh stays scoped to refresh.
+    const response = await fetch(endpoint("/auth/logout"), {
         method: "POST",
         credentials: "include",
         cache: "no-store",

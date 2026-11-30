@@ -94,9 +94,30 @@ def create_signed_token(
     )
 
 
-def decode_signed_token(token: str, expected_type: str) -> dict:
-    """Decode a JWT and validate its signature, claims and intended use."""
+def decode_signed_token(
+    token: str,
+    expected_type: str,
+    *,
+    allow_expired: bool = False,
+) -> dict:
+    """Decode a JWT; optionally allow expiry only for safe session revocation."""
     settings = get_settings()
+    decode_options = {
+        "require": [
+            "sub",
+            "sid",
+            "jti",
+            "token_type",
+            "iss",
+            "aud",
+            "iat",
+            "nbf",
+            "exp",
+        ],
+    }
+    if allow_expired:
+        # Signature, issuer, audience, not-before and token type remain verified.
+        decode_options["verify_exp"] = False
 
     payload = jwt.decode(
         token,
@@ -104,19 +125,7 @@ def decode_signed_token(token: str, expected_type: str) -> dict:
         algorithms=["HS256"],
         issuer=settings.jwt_issuer,
         audience=settings.jwt_audience,
-        options={
-            "require": [
-                "sub",
-                "sid",
-                "jti",
-                "token_type",
-                "iss",
-                "aud",
-                "iat",
-                "nbf",
-                "exp",
-            ],
-        },
+        options=decode_options,
         leeway=5,
     )
 
