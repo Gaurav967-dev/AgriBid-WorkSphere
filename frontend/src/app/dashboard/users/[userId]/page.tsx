@@ -36,7 +36,7 @@ type EmployeeEditValues = {
     teamIds: string[];
 };
 
-const employeeEditSchema: z.ZodType<EmployeeEditValues> = z.object({
+const employeeEditSchema: z.ZodType<EmployeeEditValues, EmployeeEditValues> = z.object({
     fullName: z.string().trim().min(1, "Full name is required.").max(150, "Full name cannot exceed 150 characters."),
     employeeId: z.string().max(50, "Employee ID cannot exceed 50 characters."),
     roleCode: z.enum(["ADMIN", "PM", "DEVELOPER", "TESTER"]),

@@ -84,7 +84,7 @@ const INITIAL_FORM: FormState = {
     parent_ticket_id: "",
 };
 
-const createTicketSchema: z.ZodType<FormState> = z.object({
+const createTicketSchema: z.ZodType<FormState, FormState> = z.object({
     project_id: z.string().min(1, "Select a project."),
     title: z.string().trim().min(1, "Ticket title is required.").max(255, "Ticket title cannot exceed 255 characters."),
     description: z.string().max(10000, "Description cannot exceed 10000 characters."),
@@ -101,7 +101,7 @@ const createTicketSchema: z.ZodType<FormState> = z.object({
         "Estimated effort must be a non-negative number with at most two decimal places.",
     ),
     labels: z.string().superRefine((value, context) => {
-        const labels = value.split(/[,\n]/).map((label) => label.trim()).filter(Boolean);
+        const labels = value.split(/[,\n]/).map((label: string) => label.trim()).filter(Boolean);
         if (labels.length > 20) context.addIssue({ code: "custom", message: "You can add a maximum of 20 labels." });
         if (labels.some((label) => label.length > 40)) context.addIssue({ code: "custom", message: "Each label cannot exceed 40 characters." });
     }),
@@ -271,7 +271,7 @@ export default function CreateTicketPage() {
         field: K,
         value: FormState[K],
     ) {
-        setValue(field, value, { shouldDirty: true, shouldValidate: true });
+        setValue(field, value as never, { shouldDirty: true, shouldValidate: true });
         clearErrors(field);
     }
 
@@ -413,7 +413,7 @@ export default function CreateTicketPage() {
     }
 
     const handleSubmit = handleFormSubmit((values) => {
-        const labels = values.labels.split(/[,\\n]/).map((label) => label.trim()).filter(Boolean);
+        const labels = values.labels.split(/[,\\n]/).map((label: string) => label.trim()).filter(Boolean);
         const effort = values.estimated_effort.trim() ? Number(values.estimated_effort) : null;
         createMutation.mutate({
             project_id: values.project_id,

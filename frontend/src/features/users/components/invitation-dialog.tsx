@@ -21,7 +21,7 @@ type InvitationFormValues = {
     teamIds: string[];
 };
 
-const invitationSchema: z.ZodType<InvitationFormValues> = z.object({
+const invitationSchema: z.ZodType<InvitationFormValues, InvitationFormValues> = z.object({
     fullName: z.string().trim().min(1, "Full name is required.").max(150, "Full name cannot exceed 150 characters."),
     email: z.string().trim().email("Enter a valid email address.").max(320, "Email cannot exceed 320 characters."),
     employeeId: z.string().max(50, "Employee ID cannot exceed 50 characters."),

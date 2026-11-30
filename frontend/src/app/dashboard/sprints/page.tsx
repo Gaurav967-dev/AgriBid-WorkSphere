@@ -58,7 +58,7 @@ const EMPTY_FORM: SprintInput = {
     end_date: "",
 };
 
-const createSprintSchema = (today: string): z.ZodType<SprintInput> => z.object({
+const createSprintSchema = (today: string): z.ZodType<SprintInput, SprintInput> => z.object({
     name: z.string().trim().min(1, "Sprint name is required.").max(120, "Sprint name cannot exceed 120 characters."),
     goal: z.string().trim().min(1, "Sprint goal is required.").max(2000, "Sprint goal cannot exceed 2000 characters."),
     start_date: z.string().min(1, "Select a start date.").refine((value) => !today || value >= today, "Start date cannot be earlier than today."),

@@ -67,7 +67,7 @@ const INITIAL_FORM: FormState = {
     visibility: "INTERNAL",
 };
 
-const createProjectSchema: z.ZodType<FormState> = z.object({
+const createProjectSchema: z.ZodType<FormState, FormState> = z.object({
     name: z.string().trim().min(1, "Project name is required.").max(150, "Project name cannot exceed 150 characters."),
     key: z.string().trim().regex(/^[A-Z][A-Z0-9_]{1,19}$/, "Project key must start with a letter and contain 2–20 uppercase letters, numbers or underscores."),
     description: z.string().max(5000, "Description cannot exceed 5000 characters."),
@@ -257,7 +257,7 @@ export default function CreateProjectPage() {
         field: K,
         value: FormState[K],
     ) {
-        setValue(field, value, { shouldDirty: true, shouldValidate: true });
+        setValue(field, value as never, { shouldDirty: true, shouldValidate: true });
         clearErrors(field);
     }
 
@@ -359,7 +359,7 @@ export default function CreateProjectPage() {
     }
 
     const handleSubmit = handleFormSubmit((values) => {
-        if (values.project_manager_ids.some((id) => !managers.some((manager) => manager.id === id))) {
+        if (values.project_manager_ids.some((id: string) => !managers.some((manager) => manager.id === id))) {
             setError("project_manager_ids", { type: "validate", message: "One or more selected project managers are not available." });
             return;
         }
@@ -368,7 +368,7 @@ export default function CreateProjectPage() {
             return;
         }
         const validMemberIds = new Set(teamMembers.map((member) => member.id));
-        if (values.member_ids.some((id) => !validMemberIds.has(id))) {
+        if (values.member_ids.some((id: string) => !validMemberIds.has(id))) {
             setError("member_ids", { type: "validate", message: "Selected members must be active members of one of the assigned teams." });
             return;
         }
